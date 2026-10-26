@@ -1,0 +1,1424 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// Автоматическая настройка игры: анимации зомби и игрока, модели всех построек,
+/// арбалетная башня, система волн и ссылки в сцене.
+/// Запуск: Unity -batchmode -quit -projectPath ... -executeMethod GameSetup.SetupAll
+/// Или через меню Tools/Zombie Game/Setup All.
+/// </summary>
+public static class GameSetup
+{
+    private const string ScenePath = "Assets/_Recovery/0.unity";
+    private const string ZombiePrefabPath = "Assets/scr/zomb/Zombie.prefab";
+    private const string ZombieControllerPath = "Assets/scr/zomb/Zombie_Controller.controller";
+    private const string PlayerControllerPath = "Assets/scr/pla/Player_Combat_Controller.controller";
+    private const string ZombieModelPath = "Assets/3D Characters Zombie City Streets Lowpoly Pack - Lite/Models/Characters_Zombie_SuitMan_1.fbx";
+    private const string PlayerModelPath = "Assets/Kevin Iglesias/Human Animations/Models/HumanM_Model.fbx";
+    private const string MaleAnimationRoot = "Assets/Kevin Iglesias/Human Animations/Animations/Male/";
+
+    private const string GeneratedRoot = "Assets/Animations/Generated";
+    private const string ZombieAnimationDir = GeneratedRoot + "/Zombie";
+    private const string PlayerAnimationDir = GeneratedRoot + "/Player";
+    private const string MaterialDir = "Assets/gryadki/Materials";
+
+    private const string FarmPrefabPath = "Assets/gryadki/Farm.prefab";
+    private const string SawmillPrefabPath = "Assets/gryadki/Forest.prefab";
+    private const string QuarryPrefabPath = "Assets/gryadki/stone.prefab";
+    private const string WoodBarricadePrefabPath = "Assets/gryadki/WoodBarricade.prefab";
+    private const string ReinforcedBarricadePrefabPath = "Assets/gryadki/ReinforcedBarricade.prefab";
+    private const string StoneBarricadePrefabPath = "Assets/gryadki/StoneBarricade.prefab";
+    private const string CrossbowTurretPrefabPath = "Assets/gryadki/CrossbowTurret.prefab";
+    private const string BoltPrefabPath = "Assets/gryadki/Bolt.prefab";
+
+    private static MaterialPalette palette;
+
+    private class AnimationSet
+    {
+        public AnimationClip Idle;
+        public AnimationClip Walk;
+        public AnimationClip Run;
+        public AnimationClip Attack;
+        public AnimationClip Hit;
+        public AnimationClip Death;
+    }
+
+    private class MaterialPalette
+    {
+        public Material Wood;
+        public Material DarkWood;
+        public Material Roof;
+        public Material Stone;
+        public Material DarkStone;
+        public Material LightStone;
+        public Material Metal;
+        public Material Field;
+        public Material Leaf;
+        public Material Glass;
+    }
+
+    private struct TurretParts
+    {
+        public Transform Head;
+        public Transform Muzzle;
+    }
+
+    // ==========================================================
+    // ТОЧКА ВХОДА
+    // ==========================================================
+
+    [MenuItem("Tools/Zombie Game/Setup All")]
+    public static void SetupAll()
+    {
+        try
+        {
+            Debug.Log("[GameSetup] ===== СТАРТ НАСТРОЙКИ =====");
+
+            EnsureFolders();
+            palette = CreatePalette();
+
+            AnimationSet zombieClips = BuildZombieClips();
+            AnimationSet playerClips = BuildPlayerClips();
+
+            AnimatorController zombieController = BuildZombieController(zombieClips);
+            AnimatorController playerController = BuildPlayerController(playerClips);
+
+            SetupZombiePrefab(zombieController);
+
+            GameObject boltPrefab = CreateBoltPrefab();
+            RebuildFarmPrefab();
+            RebuildSawmillPrefab();
+            RebuildQuarryPrefab();
+            CreateWoodBarricadePrefab();
+            CreateReinforcedBarricadePrefab();
+            CreateStoneBarricadePrefab();
+            CreateCrossbowTurretPrefab(boltPrefab);
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            SetupScene(playerController);
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            Debug.Log("[GameSetup] ===== ГОТОВО: все системы настроены =====");
+
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogError("[GameSetup] ОШИБКА: " + exception);
+            if (Application.isBatchMode) EditorApplication.Exit(1);
+            else throw;
+        }
+    }
+
+    // ==========================================================
+    // ПАПКИ И МАТЕРИАЛЫ
+    // ==========================================================
+
+    private static void EnsureFolders()
+    {
+        EnsureFolder("Assets/Animations");
+        EnsureFolder(GeneratedRoot);
+        EnsureFolder(ZombieAnimationDir);
+        EnsureFolder(PlayerAnimationDir);
+        EnsureFolder("Assets/gryadki");
+        EnsureFolder(MaterialDir);
+        EnsureFolder("Assets/Editor");
+    }
+
+    private static void EnsureFolder(string path)
+    {
+        if (AssetDatabase.IsValidFolder(path)) return;
+
+        string parent = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(parent)) return;
+
+        parent = parent.Replace('\\', '/');
+        if (!AssetDatabase.IsValidFolder(parent)) EnsureFolder(parent);
+
+        AssetDatabase.CreateFolder(parent, Path.GetFileName(path));
+    }
+
+    private static MaterialPalette CreatePalette()
+    {
+        MaterialPalette result = new MaterialPalette();
+
+        result.Wood = GetOrCreateMaterial("Building_Wood", new Color(0.42f, 0.27f, 0.14f), 0f, 0.18f);
+        result.DarkWood = GetOrCreateMaterial("Building_DarkWood", new Color(0.24f, 0.15f, 0.08f), 0f, 0.15f);
+        result.Roof = GetOrCreateMaterial("Building_Roof", new Color(0.33f, 0.12f, 0.09f), 0f, 0.2f);
+        result.Stone = GetOrCreateMaterial("Building_Stone", new Color(0.42f, 0.43f, 0.45f), 0f, 0.25f);
+        result.DarkStone = GetOrCreateMaterial("Building_DarkStone", new Color(0.27f, 0.28f, 0.30f), 0f, 0.22f);
+        result.LightStone = GetOrCreateMaterial("Building_LightStone", new Color(0.58f, 0.58f, 0.60f), 0f, 0.3f);
+        result.Metal = GetOrCreateMaterial("Building_Metal", new Color(0.25f, 0.27f, 0.30f), 0.85f, 0.65f);
+        result.Field = GetOrCreateMaterial("Building_Field", new Color(0.22f, 0.48f, 0.17f), 0f, 0.1f);
+        result.Leaf = GetOrCreateMaterial("Building_Leaf", new Color(0.15f, 0.38f, 0.14f), 0f, 0.1f);
+        result.Glass = GetOrCreateMaterial("Building_Glass", new Color(0.55f, 0.78f, 0.9f), 0.2f, 0.8f);
+
+        return result;
+    }
+
+    private static Material GetOrCreateMaterial(string name, Color color, float metallic, float smoothness)
+    {
+        string path = MaterialDir + "/" + name + ".mat";
+        Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+
+        if (material == null)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+
+            material = new Material(shader);
+            material.name = name;
+            AssetDatabase.CreateAsset(material, path);
+        }
+
+        material.SetColor("_BaseColor", color);
+        material.SetFloat("_Metallic", metallic);
+        material.SetFloat("_Smoothness", smoothness);
+        EditorUtility.SetDirty(material);
+
+        return material;
+    }
+
+    // ==========================================================
+    // АНИМАЦИИ
+    // ==========================================================
+
+    private static AnimationSet BuildZombieClips()
+    {
+        string dir = ZombieAnimationDir;
+
+        return new AnimationSet
+        {
+            Idle = CopyClip(MaleAnimationRoot + "Combat/HumanM@CombatIdle01.fbx", dir + "/Zombie_Idle.anim", "Zombie_Idle", true, false),
+            Walk = CopyClip(MaleAnimationRoot + "Movement/Walk/HumanM@Walk01_Forward.fbx", dir + "/Zombie_Walk.anim", "Zombie_Walk", true, false),
+            Run = CopyClip(MaleAnimationRoot + "Movement/Run/HumanM@Run01_Forward.fbx", dir + "/Zombie_Run.anim", "Zombie_Run", true, false),
+            Attack = CopyClip(MaleAnimationRoot + "Combat/1H/HumanM@Attack1H01_R.fbx", dir + "/Zombie_Attack.anim", "Zombie_Attack", false, false),
+            Hit = CopyClip(MaleAnimationRoot + "Combat/HumanM@CombatDamage01.fbx", dir + "/Zombie_Hit.anim", "Zombie_Hit", false, false),
+            Death = CopyClip(MaleAnimationRoot + "Combat/HumanM@Death01.fbx", dir + "/Zombie_Death.anim", "Zombie_Death", false, false)
+        };
+    }
+
+    private static AnimationSet BuildPlayerClips()
+    {
+        string dir = PlayerAnimationDir;
+
+        return new AnimationSet
+        {
+            Idle = CopyClip(MaleAnimationRoot + "Combat/1H/HumanM@CombatIdle1H01.fbx", dir + "/Player_Idle.anim", "Player_Idle", true, false),
+            Walk = CopyClip(MaleAnimationRoot + "Movement/Walk/HumanM@Walk01_Forward.fbx", dir + "/Player_Walk.anim", "Player_Walk", true, false),
+            Run = CopyClip(MaleAnimationRoot + "Movement/Run/HumanM@Run01_Forward.fbx", dir + "/Player_Run.anim", "Player_Run", true, false),
+            Attack = CopyClip(MaleAnimationRoot + "Combat/1H/HumanM@Attack1H01_R.fbx", dir + "/Player_Attack.anim", "Player_Attack", false, true),
+            Hit = CopyClip(MaleAnimationRoot + "Combat/HumanM@CombatDamage01.fbx", dir + "/Player_Hit.anim", "Player_Hit", false, false),
+            Death = CopyClip(MaleAnimationRoot + "Combat/HumanM@Death01.fbx", dir + "/Player_Death.anim", "Player_Death", false, false)
+        };
+    }
+
+    private static AnimationClip CopyClip(string sourcePath, string destinationPath, string newName, bool loop, bool addAttackEvents)
+    {
+        AnimationClip source = FindLongestClip(sourcePath);
+
+        if (source == null)
+        {
+            throw new Exception("Не найден AnimationClip в " + sourcePath);
+        }
+
+        if (AssetDatabase.LoadAssetAtPath<AnimationClip>(destinationPath) != null)
+        {
+            AssetDatabase.DeleteAsset(destinationPath);
+            AssetDatabase.Refresh();
+        }
+
+        AnimationClip copy = UnityEngine.Object.Instantiate(source);
+        copy.name = newName;
+
+        AssetDatabase.CreateAsset(copy, destinationPath);
+
+        AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(copy);
+        settings.loopTime = loop;
+        settings.loopBlend = loop;
+        AnimationUtility.SetAnimationClipSettings(copy, settings);
+
+        copy.wrapMode = loop ? WrapMode.Loop : WrapMode.ClampForever;
+
+        if (addAttackEvents)
+        {
+            float startTime = Mathf.Clamp(copy.length * 0.32f, 0.02f, Mathf.Max(0.02f, copy.length - 0.08f));
+            float endTime = Mathf.Clamp(copy.length * 0.62f, startTime + 0.02f, Mathf.Max(startTime + 0.02f, copy.length - 0.05f));
+
+            AnimationEvent startEvent = new AnimationEvent
+            {
+                functionName = "AnimationEvent_StartAttack",
+                time = startTime
+            };
+
+            AnimationEvent endEvent = new AnimationEvent
+            {
+                functionName = "AnimationEvent_EndAttack",
+                time = endTime
+            };
+
+            AnimationUtility.SetAnimationEvents(copy, new[] { startEvent, endEvent });
+        }
+        else
+        {
+            AnimationUtility.SetAnimationEvents(copy, new AnimationEvent[0]);
+        }
+
+        EditorUtility.SetDirty(copy);
+
+        Debug.Log($"[GameSetup] Анимация {newName}: {copy.length:0.00} сек, loop={loop}, события={addAttackEvents}");
+
+        return copy;
+    }
+
+    private static AnimationClip FindLongestClip(string fbxPath)
+    {
+        UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
+        AnimationClip best = null;
+
+        foreach (UnityEngine.Object asset in assets)
+        {
+            AnimationClip clip = asset as AnimationClip;
+            if (clip == null) continue;
+            if (clip.name.StartsWith("__preview__", StringComparison.Ordinal)) continue;
+
+            if (best == null || clip.length > best.length) best = clip;
+        }
+
+        return best;
+    }
+
+    // ==========================================================
+    // КОНТРОЛЛЕРЫ АНИМАЦИИ
+    // ==========================================================
+
+    private static AnimatorController BuildZombieController(AnimationSet clips)
+    {
+        DeleteAssetIfExists(ZombieControllerPath);
+        AssetDatabase.Refresh();
+
+        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(ZombieControllerPath);
+
+        controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        controller.AddParameter("Attack", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("Hit", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("Death", AnimatorControllerParameterType.Trigger);
+
+        AnimatorStateMachine machine = controller.layers[0].stateMachine;
+
+        AnimatorState idle = machine.AddState("Idle", new Vector3(300f, 0f, 0f));
+        idle.motion = clips.Idle;
+
+        AnimatorState walk = machine.AddState("Walk", new Vector3(550f, 0f, 0f));
+        walk.motion = clips.Walk;
+
+        AnimatorState run = machine.AddState("Run", new Vector3(800f, 0f, 0f));
+        run.motion = clips.Run;
+
+        AnimatorState attack = machine.AddState("Attack", new Vector3(550f, 120f, 0f));
+        attack.motion = clips.Attack;
+
+        AnimatorState hit = machine.AddState("Hit", new Vector3(300f, 240f, 0f));
+        hit.motion = clips.Hit;
+
+        AnimatorState death = machine.AddState("Death", new Vector3(800f, 240f, 0f));
+        death.motion = clips.Death;
+
+        machine.defaultState = idle;
+
+        // Покой -> ходьба -> бег
+        AnimatorStateTransition idleToWalk = idle.AddTransition(walk);
+        idleToWalk.hasExitTime = false;
+        idleToWalk.duration = 0.15f;
+        idleToWalk.AddCondition(AnimatorConditionMode.Greater, 0.12f, "Speed");
+
+        AnimatorStateTransition walkToIdle = walk.AddTransition(idle);
+        walkToIdle.hasExitTime = false;
+        walkToIdle.duration = 0.15f;
+        walkToIdle.AddCondition(AnimatorConditionMode.Less, 0.1f, "Speed");
+
+        AnimatorStateTransition walkToRun = walk.AddTransition(run);
+        walkToRun.hasExitTime = false;
+        walkToRun.duration = 0.1f;
+        walkToRun.AddCondition(AnimatorConditionMode.Greater, 0.65f, "Speed");
+
+        AnimatorStateTransition runToWalk = run.AddTransition(walk);
+        runToWalk.hasExitTime = false;
+        runToWalk.duration = 0.1f;
+        runToWalk.AddCondition(AnimatorConditionMode.Less, 0.55f, "Speed");
+
+        AnimatorStateTransition runToIdle = run.AddTransition(idle);
+        runToIdle.hasExitTime = false;
+        runToIdle.duration = 0.1f;
+        runToIdle.AddCondition(AnimatorConditionMode.Less, 0.1f, "Speed");
+
+        // Атака из любого состояния передвижения
+        AddTriggerAttack(idle, attack);
+        AddTriggerAttack(walk, attack);
+        AddTriggerAttack(run, attack);
+
+        AnimatorStateTransition attackToIdle = attack.AddTransition(idle);
+        attackToIdle.hasExitTime = true;
+        attackToIdle.exitTime = 0.9f;
+        attackToIdle.duration = 0.1f;
+
+        // Получение урона и смерть — из любого состояния
+        AnimatorStateTransition anyToHit = machine.AddAnyStateTransition(hit);
+        anyToHit.hasExitTime = false;
+        anyToHit.duration = 0.05f;
+        anyToHit.canTransitionToSelf = false;
+        anyToHit.AddCondition(AnimatorConditionMode.If, 0f, "Hit");
+
+        AnimatorStateTransition hitToIdle = hit.AddTransition(idle);
+        hitToIdle.hasExitTime = true;
+        hitToIdle.exitTime = 0.9f;
+        hitToIdle.duration = 0.1f;
+
+        AnimatorStateTransition anyToDeath = machine.AddAnyStateTransition(death);
+        anyToDeath.hasExitTime = false;
+        anyToDeath.duration = 0.08f;
+        anyToDeath.canTransitionToSelf = false;
+        anyToDeath.AddCondition(AnimatorConditionMode.If, 0f, "Death");
+
+        EditorUtility.SetDirty(controller);
+
+        return controller;
+    }
+
+    private static AnimatorController BuildPlayerController(AnimationSet clips)
+    {
+        DeleteAssetIfExists(PlayerControllerPath);
+        AssetDatabase.Refresh();
+
+        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(PlayerControllerPath);
+
+        controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        controller.AddParameter("IsRunning", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("Attack", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("Death", AnimatorControllerParameterType.Trigger);
+
+        AnimatorStateMachine machine = controller.layers[0].stateMachine;
+
+        AnimatorState idle = machine.AddState("Idle", new Vector3(300f, 0f, 0f));
+        idle.motion = clips.Idle;
+
+        AnimatorState walk = machine.AddState("Walk", new Vector3(550f, 0f, 0f));
+        walk.motion = clips.Walk;
+
+        AnimatorState run = machine.AddState("Run", new Vector3(800f, 0f, 0f));
+        run.motion = clips.Run;
+
+        AnimatorState attack = machine.AddState("Attack", new Vector3(550f, 120f, 0f));
+        attack.motion = clips.Attack;
+
+        AnimatorState death = machine.AddState("Death", new Vector3(800f, 240f, 0f));
+        death.motion = clips.Death;
+
+        machine.defaultState = idle;
+
+        AnimatorStateTransition idleToWalk = idle.AddTransition(walk);
+        idleToWalk.hasExitTime = false;
+        idleToWalk.duration = 0.15f;
+        idleToWalk.AddCondition(AnimatorConditionMode.Greater, 0.12f, "Speed");
+        idleToWalk.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsRunning");
+
+        AnimatorStateTransition idleToRun = idle.AddTransition(run);
+        idleToRun.hasExitTime = false;
+        idleToRun.duration = 0.12f;
+        idleToRun.AddCondition(AnimatorConditionMode.Greater, 0.12f, "Speed");
+        idleToRun.AddCondition(AnimatorConditionMode.If, 0f, "IsRunning");
+
+        AnimatorStateTransition walkToRun = walk.AddTransition(run);
+        walkToRun.hasExitTime = false;
+        walkToRun.duration = 0.1f;
+        walkToRun.AddCondition(AnimatorConditionMode.If, 0f, "IsRunning");
+
+        AnimatorStateTransition runToWalk = run.AddTransition(walk);
+        runToWalk.hasExitTime = false;
+        runToWalk.duration = 0.1f;
+        runToWalk.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsRunning");
+
+        AnimatorStateTransition walkToIdle = walk.AddTransition(idle);
+        walkToIdle.hasExitTime = false;
+        walkToIdle.duration = 0.15f;
+        walkToIdle.AddCondition(AnimatorConditionMode.Less, 0.1f, "Speed");
+
+        AnimatorStateTransition runToIdle = run.AddTransition(idle);
+        runToIdle.hasExitTime = false;
+        runToIdle.duration = 0.1f;
+        runToIdle.AddCondition(AnimatorConditionMode.Less, 0.1f, "Speed");
+
+        AddTriggerAttack(idle, attack);
+        AddTriggerAttack(walk, attack);
+        AddTriggerAttack(run, attack);
+
+        AnimatorStateTransition attackToIdle = attack.AddTransition(idle);
+        attackToIdle.hasExitTime = true;
+        attackToIdle.exitTime = 0.9f;
+        attackToIdle.duration = 0.1f;
+
+        AnimatorStateTransition anyToDeath = machine.AddAnyStateTransition(death);
+        anyToDeath.hasExitTime = false;
+        anyToDeath.duration = 0.1f;
+        anyToDeath.canTransitionToSelf = false;
+        anyToDeath.AddCondition(AnimatorConditionMode.If, 0f, "Death");
+
+        EditorUtility.SetDirty(controller);
+
+        return controller;
+    }
+
+    private static void AddTriggerAttack(AnimatorState from, AnimatorState to)
+    {
+        AnimatorStateTransition transition = from.AddTransition(to);
+        transition.hasExitTime = false;
+        transition.duration = 0.1f;
+        transition.AddCondition(AnimatorConditionMode.If, 0f, "Attack");
+    }
+
+    // ==========================================================
+    // ЗОМБИ
+    // ==========================================================
+
+    private static void SetupZombiePrefab(AnimatorController controller)
+    {
+        GameObject root = PrefabUtility.LoadPrefabContents(ZombiePrefabPath);
+
+        try
+        {
+            root.layer = LayerMask.NameToLayer("Enemy");
+
+            Animator animator = root.GetComponent<Animator>();
+            if (animator == null) animator = root.AddComponent<Animator>();
+
+            if (animator.avatar == null) animator.avatar = LoadAvatar(ZombieModelPath);
+
+            animator.runtimeAnimatorController = controller;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+            NavMeshAgent agent = root.GetComponent<NavMeshAgent>();
+            if (agent == null) agent = root.AddComponent<NavMeshAgent>();
+
+            agent.speed = 3.2f;
+            agent.angularSpeed = 720f;
+            agent.acceleration = 22f;
+            agent.stoppingDistance = 1.1f;
+            agent.updateRotation = true;
+            agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+
+            if (root.GetComponent<Collider>() == null)
+            {
+                CapsuleCollider capsule = root.AddComponent<CapsuleCollider>();
+                capsule.center = new Vector3(0f, 0.95f, 0f);
+                capsule.height = 1.9f;
+                capsule.radius = 0.42f;
+            }
+
+            ZombieAI ai = root.GetComponent<ZombieAI>();
+            if (ai == null) ai = root.AddComponent<ZombieAI>();
+            ai.damage = 5f;
+            ai.attackRate = 1.5f;
+            ai.attackDistance = 1.6f;
+
+            EnemyHealth health = root.GetComponent<EnemyHealth>();
+            if (health == null) health = root.AddComponent<EnemyHealth>();
+
+            SetFloat(health, "maxHealth", 100f);
+            SetFloat(health, "stunDuration", 0.55f);
+            SetFloat(health, "deathAnimationDelay", 1.1f);
+
+            ConvertMaterialsToUrp(root, "Zombie");
+
+            PrefabUtility.SaveAsPrefabAsset(root, ZombiePrefabPath);
+            Debug.Log("[GameSetup] Префаб зомби настроен: аниматор, ИИ, стан, здоровье.");
+        }
+        finally
+        {
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+    }
+
+    private static Avatar LoadAvatar(string fbxPath)
+    {
+        UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
+
+        foreach (UnityEngine.Object asset in assets)
+        {
+            Avatar avatar = asset as Avatar;
+            if (avatar != null) return avatar;
+        }
+
+        return null;
+    }
+
+    // ==========================================================
+    // МОДЕЛИ ПОСТРОЕК
+    // ==========================================================
+
+    private static void RebuildFarmPrefab()
+    {
+        RebuildExistingBuilding(
+            FarmPrefabPath,
+            "Farm",
+            250f,
+            new Vector3(4.2f, 3.2f, 4.6f),
+            new Vector3(0f, 1.6f, 0.2f),
+            BuildFarmModel,
+            true,
+            ResourceProducer.ResourceType.Food,
+            6,
+            3f);
+    }
+
+    private static void RebuildSawmillPrefab()
+    {
+        RebuildExistingBuilding(
+            SawmillPrefabPath,
+            "Sawmill",
+            220f,
+            new Vector3(4.6f, 3.2f, 4.6f),
+            new Vector3(0f, 1.6f, 0.2f),
+            BuildSawmillModel,
+            true,
+            ResourceProducer.ResourceType.Wood,
+            6,
+            3f);
+    }
+
+    private static void RebuildQuarryPrefab()
+    {
+        RebuildExistingBuilding(
+            QuarryPrefabPath,
+            "Quarry",
+            300f,
+            new Vector3(4.8f, 3.0f, 4.8f),
+            new Vector3(0f, 1.5f, 0f),
+            BuildQuarryModel,
+            true,
+            ResourceProducer.ResourceType.Stone,
+            5,
+            3f);
+    }
+
+    private static void RebuildExistingBuilding(
+        string path,
+        string displayName,
+        float health,
+        Vector3 colliderSize,
+        Vector3 colliderCenter,
+        Action<Transform, MaterialPalette> builder,
+        bool produceResources,
+        ResourceProducer.ResourceType resourceType,
+        int amount,
+        float interval)
+    {
+        GameObject root = PrefabUtility.LoadPrefabContents(path);
+
+        try
+        {
+            root.name = displayName;
+            root.tag = "Building";
+            root.layer = 0;
+            root.transform.localScale = Vector3.one;
+            root.transform.localRotation = Quaternion.identity;
+            root.transform.localPosition = Vector3.zero;
+
+            CleanupBuildingRoot(root);
+
+            BoxCollider collider = root.AddComponent<BoxCollider>();
+            collider.center = colliderCenter;
+            collider.size = colliderSize;
+            collider.isTrigger = false;
+
+            BuildingHealth buildingHealth = root.GetComponent<BuildingHealth>();
+            if (buildingHealth == null) buildingHealth = root.AddComponent<BuildingHealth>();
+            SetFloat(buildingHealth, "maxHealth", health);
+
+            if (produceResources)
+            {
+                ResourceProducer producer = root.GetComponent<ResourceProducer>();
+                if (producer == null) producer = root.AddComponent<ResourceProducer>();
+                SetInt(producer, "resourceToProduce", (int)resourceType);
+                SetInt(producer, "productionAmount", amount);
+                SetFloat(producer, "productionInterval", interval);
+            }
+
+            GameObject model = new GameObject("Model");
+            model.transform.SetParent(root.transform, false);
+            builder(model.transform, palette);
+
+            PrefabUtility.SaveAsPrefabAsset(root, path);
+
+            Debug.Log("[GameSetup] Модель постройки пересобрана: " + displayName);
+        }
+        finally
+        {
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+    }
+
+    private static void CreateWoodBarricadePrefab()
+    {
+        CreateNewBuildingPrefab(
+            WoodBarricadePrefabPath,
+            "WoodBarricade",
+            150f,
+            new Vector3(3.2f, 1.6f, 0.6f),
+            new Vector3(0f, 0.8f, 0f),
+            BuildWoodBarricadeModel);
+    }
+
+    private static void CreateReinforcedBarricadePrefab()
+    {
+        CreateNewBuildingPrefab(
+            ReinforcedBarricadePrefabPath,
+            "ReinforcedBarricade",
+            350f,
+            new Vector3(3.3f, 2.0f, 0.75f),
+            new Vector3(0f, 1.0f, 0f),
+            BuildReinforcedBarricadeModel);
+    }
+
+    private static void CreateStoneBarricadePrefab()
+    {
+        CreateNewBuildingPrefab(
+            StoneBarricadePrefabPath,
+            "StoneBarricade",
+            600f,
+            new Vector3(3.3f, 2.1f, 0.9f),
+            new Vector3(0f, 1.05f, 0f),
+            BuildStoneBarricadeModel);
+    }
+
+    private static void CreateNewBuildingPrefab(
+        string path,
+        string name,
+        float health,
+        Vector3 colliderSize,
+        Vector3 colliderCenter,
+        Action<Transform, MaterialPalette> builder)
+    {
+        GameObject root = new GameObject(name);
+        root.tag = "Building";
+        root.layer = 0;
+
+        BoxCollider collider = root.AddComponent<BoxCollider>();
+        collider.center = colliderCenter;
+        collider.size = colliderSize;
+        collider.isTrigger = false;
+
+        BuildingHealth buildingHealth = root.AddComponent<BuildingHealth>();
+        SetFloat(buildingHealth, "maxHealth", health);
+
+        GameObject model = new GameObject("Model");
+        model.transform.SetParent(root.transform, false);
+        builder(model.transform, palette);
+
+        PrefabUtility.SaveAsPrefabAsset(root, path);
+        UnityEngine.Object.DestroyImmediate(root);
+
+        Debug.Log("[GameSetup] Создана постройка: " + name);
+    }
+
+    private static void CleanupBuildingRoot(GameObject root)
+    {
+        for (int i = root.transform.childCount - 1; i >= 0; i--)
+        {
+            UnityEngine.Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
+        }
+
+        MeshFilter filter = root.GetComponent<MeshFilter>();
+        if (filter != null) UnityEngine.Object.DestroyImmediate(filter);
+
+        MeshRenderer renderer = root.GetComponent<MeshRenderer>();
+        if (renderer != null) UnityEngine.Object.DestroyImmediate(renderer);
+
+        Collider[] colliders = root.GetComponents<Collider>();
+        foreach (Collider collider in colliders)
+        {
+            UnityEngine.Object.DestroyImmediate(collider);
+        }
+    }
+
+    // ---------- модели ----------
+
+    private static void BuildFarmModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "Foundation", new Vector3(0f, 0.15f, 0f), new Vector3(3.8f, 0.3f, 3.2f), p.Stone);
+        Box(model, "Walls", new Vector3(0f, 1.15f, 0f), new Vector3(3.4f, 1.7f, 2.8f), p.Wood);
+        Box(model, "WallsDark", new Vector3(0f, 1.15f, 1.41f), new Vector3(3.4f, 1.7f, 0.06f), p.DarkWood);
+
+        BoxRot(model, "RoofLeft", new Vector3(-0.88f, 2.3f, 0f), new Vector3(2.2f, 0.16f, 3.3f), p.Roof, Quaternion.Euler(0f, 0f, 32f));
+        BoxRot(model, "RoofRight", new Vector3(0.88f, 2.3f, 0f), new Vector3(2.2f, 0.16f, 3.3f), p.Roof, Quaternion.Euler(0f, 0f, -32f));
+
+        Box(model, "Door", new Vector3(0f, 0.85f, 1.46f), new Vector3(0.9f, 1.5f, 0.08f), p.DarkWood);
+        Box(model, "DoorHandle", new Vector3(0.28f, 0.9f, 1.51f), new Vector3(0.1f, 0.1f, 0.06f), p.Metal);
+        Box(model, "WindowLeft", new Vector3(-1.05f, 1.45f, 1.46f), new Vector3(0.65f, 0.55f, 0.08f), p.Glass);
+        Box(model, "WindowRight", new Vector3(1.05f, 1.45f, 1.46f), new Vector3(0.65f, 0.55f, 0.08f), p.Glass);
+        Box(model, "Chimney", new Vector3(1.15f, 2.5f, -0.7f), new Vector3(0.38f, 1.1f, 0.38f), p.DarkStone);
+
+        for (int i = -1; i <= 1; i++)
+        {
+            Box(model, "FieldRow" + i, new Vector3(i * 1.1f, 0.06f, 1.95f), new Vector3(0.8f, 0.12f, 1.1f), p.Field);
+            Box(model, "Crop" + i, new Vector3(i * 1.1f, 0.16f, 1.95f), new Vector3(0.45f, 0.2f, 0.7f), p.Leaf);
+        }
+    }
+
+    private static void BuildSawmillModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "Foundation", new Vector3(0f, 0.15f, 0f), new Vector3(4.2f, 0.3f, 3.6f), p.Stone);
+        Box(model, "Shed", new Vector3(0f, 1.1f, -0.5f), new Vector3(3.3f, 1.7f, 2.4f), p.Wood);
+        Box(model, "ShedDark", new Vector3(0f, 1.1f, 0.71f), new Vector3(3.3f, 1.7f, 0.06f), p.DarkWood);
+
+        BoxRot(model, "Roof", new Vector3(0f, 2.15f, -0.35f), new Vector3(4.0f, 0.16f, 3.4f), p.Roof, Quaternion.Euler(7f, 0f, 0f));
+
+        Box(model, "PostLeft", new Vector3(-1.75f, 1.1f, 1.25f), new Vector3(0.18f, 2.2f, 0.18f), p.DarkWood);
+        Box(model, "PostRight", new Vector3(1.75f, 1.1f, 1.25f), new Vector3(0.18f, 2.2f, 0.18f), p.DarkWood);
+        Box(model, "PostBeam", new Vector3(0f, 2.25f, 1.25f), new Vector3(3.7f, 0.18f, 0.18f), p.DarkWood);
+
+        Cylinder(model, "Log1", new Vector3(0.8f, 0.28f, 1.55f), 0.25f, 3.0f, p.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(model, "Log2", new Vector3(0.8f, 0.78f, 1.55f), 0.25f, 3.0f, p.Wood, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(model, "Log3", new Vector3(0.8f, 1.28f, 1.55f), 0.25f, 3.0f, p.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+
+        Cylinder(model, "SawBlade", new Vector3(-1.2f, 1.3f, 0.05f), 0.72f, 0.12f, p.Metal, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(model, "SawHub", new Vector3(-1.2f, 1.3f, 0.05f), 0.22f, 0.5f, p.DarkStone, Quaternion.Euler(0f, 0f, 90f));
+
+        Box(model, "Bench", new Vector3(-0.3f, 0.55f, 1.45f), new Vector3(1.5f, 0.16f, 0.5f), p.Wood);
+    }
+
+    private static void BuildQuarryModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "PitFloor", new Vector3(0f, 0.08f, 0f), new Vector3(4.4f, 0.16f, 4.4f), p.DarkStone);
+
+        BoxRot(model, "RockBig", new Vector3(0.1f, 0.7f, -0.2f), new Vector3(3.0f, 1.3f, 3.0f), p.Stone, Quaternion.Euler(0f, 18f, 0f));
+        BoxRot(model, "RockSmall1", new Vector3(-1.6f, 0.45f, 1.2f), new Vector3(1.2f, 0.9f, 1.1f), p.LightStone, Quaternion.Euler(0f, -25f, 8f));
+        BoxRot(model, "RockSmall2", new Vector3(1.7f, 0.5f, 1.25f), new Vector3(1.3f, 1.0f, 1.0f), p.DarkStone, Quaternion.Euler(0f, 35f, -6f));
+        BoxRot(model, "RockSmall3", new Vector3(1.5f, 0.35f, -1.6f), new Vector3(1.1f, 0.7f, 1.2f), p.Stone, Quaternion.Euler(0f, -12f, 4f));
+
+        Box(model, "Entrance", new Vector3(0f, 0.85f, -2.15f), new Vector3(1.4f, 1.5f, 0.25f), p.DarkStone);
+        Box(model, "EntranceTop", new Vector3(0f, 1.65f, -2.1f), new Vector3(1.7f, 0.2f, 0.35f), p.Wood);
+        Box(model, "EntranceLeft", new Vector3(-0.8f, 0.9f, -2.1f), new Vector3(0.2f, 1.8f, 0.35f), p.Wood);
+        Box(model, "EntranceRight", new Vector3(0.8f, 0.9f, -2.1f), new Vector3(0.2f, 1.8f, 0.35f), p.Wood);
+
+        Box(model, "CranePostLeft", new Vector3(-1.4f, 1.3f, 0.8f), new Vector3(0.18f, 2.6f, 0.18f), p.DarkWood);
+        Box(model, "CranePostRight", new Vector3(1.4f, 1.3f, 0.8f), new Vector3(0.18f, 2.6f, 0.18f), p.DarkWood);
+        Box(model, "CraneBeam", new Vector3(0f, 2.55f, 0.8f), new Vector3(3.2f, 0.18f, 0.18f), p.Wood);
+        Box(model, "CraneRope", new Vector3(0f, 1.9f, 0.8f), new Vector3(0.04f, 1.3f, 0.04f), p.Metal);
+
+        for (int i = 0; i < 4; i++)
+        {
+            BoxRot(model, "Ore" + i, new Vector3(-0.9f + i * 0.6f, 0.18f, 1.85f), new Vector3(0.35f, 0.3f, 0.35f), p.DarkStone, Quaternion.Euler(0f, i * 23f, 0f));
+        }
+    }
+
+    private static void BuildWoodBarricadeModel(Transform model, MaterialPalette p)
+    {
+        for (int i = -2; i <= 2; i++)
+        {
+            Cylinder(model, "Log" + i, new Vector3(i * 0.62f, 0.8f, 0f), 0.28f, 1.5f, i % 2 == 0 ? p.Wood : p.DarkWood, Quaternion.identity);
+        }
+
+        Box(model, "BeamLow", new Vector3(0f, 0.38f, 0.28f), new Vector3(3.1f, 0.16f, 0.12f), p.DarkWood);
+        Box(model, "BeamHigh", new Vector3(0f, 1.2f, 0.28f), new Vector3(3.1f, 0.16f, 0.12f), p.DarkWood);
+        BoxRot(model, "Brace", new Vector3(0f, 0.8f, -0.28f), new Vector3(3.0f, 0.14f, 0.12f), p.Wood, Quaternion.Euler(0f, 0f, 28f));
+
+        Cylinder(model, "TipLeft", new Vector3(-1.35f, 1.28f, 0f), 0.18f, 0.55f, p.DarkWood, Quaternion.Euler(0f, 0f, 25f));
+        Cylinder(model, "TipRight", new Vector3(1.35f, 1.28f, 0f), 0.18f, 0.55f, p.DarkWood, Quaternion.Euler(0f, 0f, -25f));
+    }
+
+    private static void BuildReinforcedBarricadeModel(Transform model, MaterialPalette p)
+    {
+        for (int i = -2; i <= 2; i++)
+        {
+            Cylinder(model, "Log" + i, new Vector3(i * 0.64f, 1.0f, 0f), 0.32f, 1.9f, i % 2 == 0 ? p.Wood : p.DarkWood, Quaternion.identity);
+        }
+
+        Box(model, "BandLow", new Vector3(0f, 0.35f, 0.32f), new Vector3(3.25f, 0.16f, 0.14f), p.Metal);
+        Box(model, "BandMid", new Vector3(0f, 1.0f, 0.32f), new Vector3(3.25f, 0.16f, 0.14f), p.Metal);
+        Box(model, "BandHigh", new Vector3(0f, 1.65f, 0.32f), new Vector3(3.25f, 0.16f, 0.14f), p.Metal);
+
+        Box(model, "FootLeft", new Vector3(-1.15f, 0.15f, 0f), new Vector3(0.7f, 0.3f, 0.62f), p.Stone);
+        Box(model, "FootRight", new Vector3(1.15f, 0.15f, 0f), new Vector3(0.7f, 0.3f, 0.62f), p.Stone);
+
+        BoxRot(model, "BraceLeft", new Vector3(-0.7f, 0.9f, -0.34f), new Vector3(1.7f, 0.14f, 0.12f), p.DarkWood, Quaternion.Euler(0f, 0f, 35f));
+        BoxRot(model, "BraceRight", new Vector3(0.7f, 0.9f, -0.34f), new Vector3(1.7f, 0.14f, 0.12f), p.DarkWood, Quaternion.Euler(0f, 0f, -35f));
+
+        Cylinder(model, "TipLeft", new Vector3(-1.32f, 1.7f, 0f), 0.2f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, 25f));
+        Cylinder(model, "TipRight", new Vector3(1.32f, 1.7f, 0f), 0.2f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, -25f));
+    }
+
+    private static void BuildStoneBarricadeModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "Base", new Vector3(0f, 0.15f, 0f), new Vector3(3.2f, 0.3f, 0.85f), p.DarkStone);
+
+        for (int row = 0; row < 4; row++)
+        {
+            int count = 4 - row;
+            float y = 0.3f + row * 0.44f;
+            float offset = (count - 1) * 0.42f;
+
+            for (int i = 0; i < count; i++)
+            {
+                float x = -offset + i * 0.84f;
+                Material material = (row + i) % 2 == 0 ? p.Stone : p.LightStone;
+                BoxRot(model, $"Stone_{row}_{i}", new Vector3(x, y, 0f), new Vector3(0.8f, 0.42f, 0.7f), material, Quaternion.Euler(0f, (row + i) * 7f, 0f));
+            }
+        }
+
+        Box(model, "BraceLeft", new Vector3(-1.55f, 0.9f, -0.2f), new Vector3(0.2f, 1.6f, 0.2f), p.DarkWood);
+        Box(model, "BraceRight", new Vector3(1.55f, 0.9f, -0.2f), new Vector3(0.2f, 1.6f, 0.2f), p.DarkWood);
+        Box(model, "BraceTop", new Vector3(0f, 1.7f, -0.2f), new Vector3(3.3f, 0.2f, 0.2f), p.DarkWood);
+
+        Cylinder(model, "SpikeLeft", new Vector3(-1.35f, 2.0f, 0f), 0.12f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, 20f));
+        Cylinder(model, "SpikeRight", new Vector3(1.35f, 2.0f, 0f), 0.12f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, -20f));
+    }
+
+    private static void CreateCrossbowTurretPrefab(GameObject boltPrefab)
+    {
+        GameObject root = new GameObject("CrossbowTurret");
+        root.tag = "Building";
+        root.layer = 0;
+
+        BoxCollider collider = root.AddComponent<BoxCollider>();
+        collider.center = new Vector3(0f, 1.1f, 0f);
+        collider.size = new Vector3(1.8f, 2.2f, 1.8f);
+        collider.isTrigger = false;
+
+        BuildingHealth health = root.AddComponent<BuildingHealth>();
+        SetFloat(health, "maxHealth", 180f);
+
+        GameObject model = new GameObject("Model");
+        model.transform.SetParent(root.transform, false);
+
+        TurretParts parts = BuildCrossbowTurretModel(model.transform, palette);
+
+        CrossbowTurret turret = root.AddComponent<CrossbowTurret>();
+
+        SerializedObject serializedTurret = new SerializedObject(turret);
+        serializedTurret.FindProperty("head").objectReferenceValue = parts.Head;
+        serializedTurret.FindProperty("muzzle").objectReferenceValue = parts.Muzzle;
+        serializedTurret.FindProperty("boltPrefab").objectReferenceValue = boltPrefab;
+        serializedTurret.FindProperty("range").floatValue = 20f;
+        serializedTurret.FindProperty("fireInterval").floatValue = 1.05f;
+        serializedTurret.FindProperty("damage").floatValue = 30f;
+        serializedTurret.FindProperty("boltSpeed").floatValue = 28f;
+        serializedTurret.ApplyModifiedPropertiesWithoutUndo();
+
+        PrefabUtility.SaveAsPrefabAsset(root, CrossbowTurretPrefabPath);
+        UnityEngine.Object.DestroyImmediate(root);
+
+        Debug.Log("[GameSetup] Создана арбалетная башня.");
+    }
+
+    private static TurretParts BuildCrossbowTurretModel(Transform model, MaterialPalette p)
+    {
+        Cylinder(model, "Base", new Vector3(0f, 0.15f, 0f), 0.8f, 0.3f, p.Stone, Quaternion.identity);
+        Cylinder(model, "BaseTop", new Vector3(0f, 0.33f, 0f), 0.55f, 0.18f, p.DarkStone, Quaternion.identity);
+        Box(model, "Post", new Vector3(0f, 0.85f, 0f), new Vector3(0.38f, 1.3f, 0.38f), p.Wood);
+        Box(model, "Seat", new Vector3(0f, 1.3f, 0f), new Vector3(0.7f, 0.16f, 0.7f), p.DarkWood);
+
+        Transform head = new GameObject("Head").transform;
+        head.SetParent(model, false);
+        head.localPosition = new Vector3(0f, 1.5f, 0f);
+        head.localRotation = Quaternion.identity;
+
+        Box(head, "Body", new Vector3(0f, 0f, 0.15f), new Vector3(0.26f, 0.24f, 1.05f), p.DarkWood);
+        Box(head, "Stock", new Vector3(0f, -0.02f, -0.55f), new Vector3(0.2f, 0.18f, 0.5f), p.Wood);
+        Box(head, "Rail", new Vector3(0f, 0.08f, 0.35f), new Vector3(0.1f, 0.1f, 0.8f), p.Metal);
+
+        BoxRot(head, "BowLeft", new Vector3(-0.48f, 0f, 0.42f), new Vector3(0.9f, 0.08f, 0.13f), p.Metal, Quaternion.Euler(0f, 16f, 0f));
+        BoxRot(head, "BowRight", new Vector3(0.48f, 0f, 0.42f), new Vector3(0.9f, 0.08f, 0.13f), p.Metal, Quaternion.Euler(0f, -16f, 0f));
+        Box(head, "BowGrip", new Vector3(0f, 0f, 0.18f), new Vector3(0.22f, 0.16f, 0.18f), p.Wood);
+
+        Transform muzzle = new GameObject("Muzzle").transform;
+        muzzle.SetParent(head, false);
+        muzzle.localPosition = new Vector3(0f, 0.02f, 0.9f);
+
+        return new TurretParts { Head = head, Muzzle = muzzle };
+    }
+
+    private static GameObject CreateBoltPrefab()
+    {
+        GameObject root = new GameObject("Bolt");
+        root.layer = 0;
+
+        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        visual.name = "Visual";
+        visual.transform.SetParent(root.transform, false);
+        visual.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        visual.transform.localScale = new Vector3(0.055f, 0.3f, 0.055f);
+
+        Collider visualCollider = visual.GetComponent<Collider>();
+        if (visualCollider != null) UnityEngine.Object.DestroyImmediate(visualCollider);
+
+        visual.GetComponent<Renderer>().sharedMaterial = palette.Metal;
+
+        root.AddComponent<Bolt>();
+
+        GameObject boltAsset = PrefabUtility.SaveAsPrefabAsset(root, BoltPrefabPath);
+        UnityEngine.Object.DestroyImmediate(root);
+
+        Debug.Log("[GameSetup] Создан болт для арбалета.");
+        return boltAsset;
+    }
+
+    // ---------- примитивы ----------
+
+    private static GameObject Box(Transform parent, string name, Vector3 localPosition, Vector3 size, Material material)
+    {
+        return BoxRot(parent, name, localPosition, size, material, Quaternion.identity);
+    }
+
+    private static GameObject BoxRot(Transform parent, string name, Vector3 localPosition, Vector3 size, Material material, Quaternion rotation)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPosition;
+        go.transform.localRotation = rotation;
+        go.transform.localScale = size;
+
+        Collider collider = go.GetComponent<Collider>();
+        if (collider != null) UnityEngine.Object.DestroyImmediate(collider);
+
+        Renderer renderer = go.GetComponent<Renderer>();
+        if (renderer != null) renderer.sharedMaterial = material;
+
+        return go;
+    }
+
+    private static GameObject Cylinder(Transform parent, string name, Vector3 localPosition, float radius, float height, Material material, Quaternion rotation)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPosition;
+        go.transform.localRotation = rotation;
+        go.transform.localScale = new Vector3(radius * 2f, height * 0.5f, radius * 2f);
+
+        Collider collider = go.GetComponent<Collider>();
+        if (collider != null) UnityEngine.Object.DestroyImmediate(collider);
+
+        Renderer renderer = go.GetComponent<Renderer>();
+        if (renderer != null) renderer.sharedMaterial = material;
+
+        return go;
+    }
+
+    // ==========================================================
+    // СЦЕНА
+    // ==========================================================
+
+    private static void SetupScene(AnimatorController playerController)
+    {
+        Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+        SetupBuildManagerInScene();
+        SetupEconomyInScene();
+        SetupPlayerInScene(playerController);
+        SetupWaveManagerInScene();
+
+        DisableOldSpawners();
+
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+
+        Debug.Log("[GameSetup] Сцена сохранена: " + ScenePath);
+    }
+
+    private static void SetupBuildManagerInScene()
+    {
+        BuildManager buildManager = UnityEngine.Object.FindFirstObjectByType<BuildManager>();
+        if (buildManager == null)
+        {
+            throw new Exception("В сцене не найден BuildManager");
+        }
+
+        SerializedObject serialized = new SerializedObject(buildManager);
+
+        AssignPrefab(serialized, "farmPrefab", FarmPrefabPath);
+        AssignPrefab(serialized, "sawmillPrefab", SawmillPrefabPath);
+        AssignPrefab(serialized, "quarryPrefab", QuarryPrefabPath);
+        AssignPrefab(serialized, "woodBarricadePrefab", WoodBarricadePrefabPath);
+        AssignPrefab(serialized, "reinforcedBarricadePrefab", ReinforcedBarricadePrefabPath);
+        AssignPrefab(serialized, "stoneBarricadePrefab", StoneBarricadePrefabPath);
+        AssignPrefab(serialized, "crossbowTurretPrefab", CrossbowTurretPrefabPath);
+
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+        EditorUtility.SetDirty(buildManager);
+
+        Debug.Log("[GameSetup] BuildManager: назначены префабы всех 7 построек (лесопилка исправлена).");
+    }
+
+    private static void AssignPrefab(SerializedObject serialized, string fieldName, string prefabPath)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception($"У BuildManager нет поля {fieldName}");
+        }
+
+        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+        if (prefab == null)
+        {
+            throw new Exception("Не найден префаб: " + prefabPath);
+        }
+
+        property.objectReferenceValue = prefab;
+    }
+
+    private static void SetupEconomyInScene()
+    {
+        EconomyManager economy = UnityEngine.Object.FindFirstObjectByType<EconomyManager>();
+        if (economy == null) return;
+
+        economy.Gold = 500;
+        economy.Food = 150;
+        economy.Wood = 300;
+        economy.Stone = 200;
+
+        EditorUtility.SetDirty(economy);
+
+        Debug.Log("[GameSetup] Стартовые ресурсы: 500 золота, 150 еды, 300 дерева, 200 камня.");
+    }
+
+    private static void SetupPlayerInScene(AnimatorController playerController)
+    {
+        PlayerController playerControllerComponent = UnityEngine.Object.FindFirstObjectByType<PlayerController>();
+        if (playerControllerComponent == null)
+        {
+            throw new Exception("В сцене не найден PlayerController");
+        }
+
+        GameObject player = playerControllerComponent.gameObject;
+
+        // Модель персонажа — дочерний объект с Animator
+        Transform model = null;
+        foreach (Transform child in player.transform)
+        {
+            if (child.GetComponentInChildren<Animator>(true) != null)
+            {
+                model = child;
+                break;
+            }
+        }
+
+        if (model == null)
+        {
+            throw new Exception("У игрока не найдена модель с Animator (HumanM_Model)");
+        }
+
+        model.gameObject.SetActive(true);
+
+        Animator animator = model.GetComponentInChildren<Animator>(true);
+        if (animator == null)
+        {
+            animator = model.gameObject.AddComponent<Animator>();
+        }
+
+        if (animator.avatar == null) animator.avatar = LoadAvatar(PlayerModelPath);
+
+        animator.runtimeAnimatorController = playerController;
+        animator.applyRootMotion = false;
+        animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+        if (animator.gameObject.GetComponent<AnimationEventReceiver>() == null)
+        {
+            animator.gameObject.AddComponent<AnimationEventReceiver>();
+        }
+
+        PlayerAnimation playerAnimation = player.GetComponent<PlayerAnimation>();
+        if (playerAnimation == null) playerAnimation = player.AddComponent<PlayerAnimation>();
+
+        SerializedObject serializedAnimation = new SerializedObject(playerAnimation);
+        serializedAnimation.FindProperty("animator").objectReferenceValue = animator;
+        serializedAnimation.ApplyModifiedPropertiesWithoutUndo();
+
+        // Прячем капсулу, оставляя её коллайдер и физику
+        MeshRenderer capsuleRenderer = player.GetComponent<MeshRenderer>();
+        if (capsuleRenderer != null) capsuleRenderer.enabled = false;
+
+        // Настройки движения и атаки
+        playerControllerComponent.moveSpeed = 6f;
+        playerControllerComponent.runMultiplier = 1.65f;
+        playerControllerComponent.attackCooldown = 0.8f;
+
+        MeleeWeapon meleeWeapon = player.GetComponentInChildren<MeleeWeapon>(true);
+        if (meleeWeapon != null)
+        {
+            playerControllerComponent.meleeWeapon = meleeWeapon;
+            meleeWeapon.damage = 50f;
+            meleeWeapon.hitRadius = 2.4f;
+
+            Collider weaponCollider = meleeWeapon.GetComponent<Collider>();
+            if (weaponCollider != null) weaponCollider.isTrigger = true;
+        }
+        else
+        {
+            Debug.LogWarning("[GameSetup] У игрока не найден MeleeWeapon (SwordZone). Удары не будут наносить урон.");
+        }
+
+        PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
+        if (playerHealth != null)
+        {
+            playerHealth.maxHealth = 150;
+            playerHealth.healthRegenRate = 0.4f;
+            playerHealth.regenDelay = 6f;
+
+            SerializedObject serializedHealth = new SerializedObject(playerHealth);
+            SerializedProperty currentHealth = serializedHealth.FindProperty("currentHealth");
+            if (currentHealth != null) currentHealth.intValue = 150;
+            serializedHealth.ApplyModifiedPropertiesWithoutUndo();
+
+            EditorUtility.SetDirty(playerHealth);
+        }
+
+        ConvertMaterialsToUrp(model.gameObject, "Player");
+
+        EditorUtility.SetDirty(playerControllerComponent);
+        EditorUtility.SetDirty(playerAnimation);
+        if (meleeWeapon != null) EditorUtility.SetDirty(meleeWeapon);
+
+        Debug.Log("[GameSetup] Игрок: модель " + model.name + ", анимации Idle/Walk/Run/Attack/Death, меч в руке.");
+    }
+
+    private static void SetupWaveManagerInScene()
+    {
+        WaveManager[] existing = UnityEngine.Object.FindObjectsByType<WaveManager>(FindObjectsSortMode.None);
+        foreach (WaveManager manager in existing)
+        {
+            UnityEngine.Object.DestroyImmediate(manager.gameObject);
+        }
+
+        GameObject waveObject = new GameObject("WaveManager");
+        WaveManager waveManager = waveObject.AddComponent<WaveManager>();
+
+        GameObject zombiePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(ZombiePrefabPath);
+        if (zombiePrefab == null) throw new Exception("Не найден префаб зомби: " + ZombiePrefabPath);
+
+        SerializedObject serialized = new SerializedObject(waveManager);
+        SetObject(serialized, "zombiePrefab", zombiePrefab);
+        SetObject(serialized, "bossPrefab", zombiePrefab);
+        SetFloat(serialized, "firstWaveDelay", 15f);
+        SetFloat(serialized, "timeBetweenWaves", 20f);
+        SetFloat(serialized, "spawnInterval", 0.7f);
+        SetInt(serialized, "baseZombieCount", 4);
+        SetInt(serialized, "zombiesPerWave", 2);
+        SetInt(serialized, "maxZombiesPerWave", 36);
+        SetInt(serialized, "maxAlive", 22);
+        SetFloat(serialized, "spawnRadiusMin", 17f);
+        SetFloat(serialized, "spawnRadiusMax", 26f);
+        SetFloat(serialized, "healthPerWave", 0.18f);
+        SetFloat(serialized, "damagePerWave", 0.12f);
+        SetInt(serialized, "bossEveryNWaves", 5);
+        SetFloat(serialized, "bossHealthMultiplier", 5f);
+        SetFloat(serialized, "bossDamageMultiplier", 2.2f);
+        SetFloat(serialized, "bossScale", 1.7f);
+        SetBool(serialized, "showHud", true);
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+
+        Debug.Log("[GameSetup] WaveManager добавлен: волны, HUD, мини-босс каждые 5 волн.");
+    }
+
+    private static void DisableOldSpawners()
+    {
+        EnemySpawner spawner = UnityEngine.Object.FindFirstObjectByType<EnemySpawner>();
+        if (spawner != null)
+        {
+            spawner.StopSpawning();
+            spawner.enabled = false;
+            EditorUtility.SetDirty(spawner);
+            Debug.Log("[GameSetup] Старый EnemySpawner отключён (теперь волны).");
+        }
+
+        GridZoneSpawner zoneSpawner = UnityEngine.Object.FindFirstObjectByType<GridZoneSpawner>();
+        if (zoneSpawner != null)
+        {
+            zoneSpawner.enabled = false;
+            EditorUtility.SetDirty(zoneSpawner);
+            Debug.Log("[GameSetup] Старый спавнер грядок отключён (строительство в любом месте).");
+        }
+    }
+
+    // ==========================================================
+    // МАТЕРИАЛЫ МОДЕЛЕЙ (URP)
+    // ==========================================================
+
+    private static void ConvertMaterialsToUrp(GameObject root, string prefix)
+    {
+        Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+        if (urpLit == null) return;
+
+        Dictionary<Material, Material> converted = new Dictionary<Material, Material>();
+        int created = 0;
+
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+
+        foreach (Renderer renderer in renderers)
+        {
+            if (renderer == null) continue;
+
+            Material[] materials = renderer.sharedMaterials;
+            bool changed = false;
+
+            for (int i = 0; i < materials.Length; i++)
+            {
+                Material source = materials[i];
+
+                if (source == null)
+                {
+                    materials[i] = GetOrCreateMaterial(prefix + "_Fallback", new Color(0.72f, 0.62f, 0.52f), 0f, 0.2f);
+                    changed = true;
+                    continue;
+                }
+
+                if (source.shader != null && source.shader.name.StartsWith("Universal Render Pipeline", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                Material replacement;
+                if (!converted.TryGetValue(source, out replacement))
+                {
+                    replacement = new Material(urpLit);
+                    replacement.name = prefix + "_" + SanitizeName(source.name);
+
+                    Texture mainTexture = null;
+                    if (source.HasProperty("_MainTex")) mainTexture = source.GetTexture("_MainTex");
+                    if (mainTexture == null && source.HasProperty("_BaseMap")) mainTexture = source.GetTexture("_BaseMap");
+
+                    if (mainTexture != null) replacement.SetTexture("_BaseMap", mainTexture);
+
+                    Color color = source.color;
+                    replacement.SetColor("_BaseColor", color);
+
+                    string materialPath = MaterialDir + "/" + replacement.name + ".mat";
+                    materialPath = AssetDatabase.GenerateUniqueAssetPath(materialPath);
+                    AssetDatabase.CreateAsset(replacement, materialPath);
+
+                    converted[source] = replacement;
+                    created++;
+                }
+
+                materials[i] = replacement;
+                changed = true;
+            }
+
+            if (changed) renderer.sharedMaterials = materials;
+        }
+
+        if (created > 0)
+        {
+            Debug.Log($"[GameSetup] Материалы {prefix}: конвертировано в URP {created} шт.");
+        }
+    }
+
+    private static string SanitizeName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "Material";
+
+        foreach (char c in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(c, '_');
+        }
+
+        return name.Replace(' ', '_');
+    }
+
+    // ==========================================================
+    // УТИЛИТЫ
+    // ==========================================================
+
+    private static void DeleteAssetIfExists(string path)
+    {
+        if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path) != null)
+        {
+            AssetDatabase.DeleteAsset(path);
+        }
+    }
+
+    private static void SetFloat(UnityEngine.Object target, string fieldName, float value)
+    {
+        SerializedObject serialized = new SerializedObject(target);
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            Debug.LogWarning($"[GameSetup] Поле {fieldName} не найдено у {target.GetType().Name}");
+            return;
+        }
+
+        property.floatValue = value;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static void SetInt(UnityEngine.Object target, string fieldName, int value)
+    {
+        SerializedObject serialized = new SerializedObject(target);
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            Debug.LogWarning($"[GameSetup] Поле {fieldName} не найдено у {target.GetType().Name}");
+            return;
+        }
+
+        property.intValue = value;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static void SetFloat(SerializedObject serialized, string fieldName, float value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле WaveManager." + fieldName);
+        }
+
+        property.floatValue = value;
+    }
+
+    private static void SetInt(SerializedObject serialized, string fieldName, int value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле WaveManager." + fieldName);
+        }
+
+        property.intValue = value;
+    }
+
+    private static void SetBool(SerializedObject serialized, string fieldName, bool value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле WaveManager." + fieldName);
+        }
+
+        property.boolValue = value;
+    }
+
+    private static void SetObject(SerializedObject serialized, string fieldName, UnityEngine.Object value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле WaveManager." + fieldName);
+        }
+
+        property.objectReferenceValue = value;
+    }
+}

@@ -1,0 +1,242 @@
+using System;
+using UnityEngine;
+
+/// <summary>
+/// Система оружия: хранит набор оружия, создаёт выбранную модель в руке,
+/// меняет урон/радиус/скорость атаки и не даёт выбирать оружие после начала боя.
+/// </summary>
+public class WeaponSystem : MonoBehaviour
+{
+    [Serializable]
+    public class WeaponDefinition
+    {
+        public string displayName = "Оружие";
+        public GameObject modelPrefab;
+
+        [Header("Характеристики")]
+        public float damage = 50f;
+        public float hitRadius = 2.4f;
+        public float attackCooldown = 0.55f;
+        [Range(30f, 360f)] public float attackArc = 160f;
+        public PlayerAnimation.AttackStyle attackStyle = PlayerAnimation.AttackStyle.OneHanded;
+
+        [Header("Положение в руке")]
+        public Vector3 gripLocalPosition = new Vector3(0f, 0.08f, 0f);
+        public Vector3 gripLocalEuler = new Vector3(0f, 0f, 90f);
+        [Tooltip("Доворот вокруг оси клинка: лезвие должно смотреть ребром, а не плашмя")]
+        public float gripRoll = 90f;
+        public Vector3 gripLocalScale = Vector3.one;
+    }
+
+    [Header("Набор оружия")]
+    [SerializeField] private WeaponDefinition[] weapons = new WeaponDefinition[0];
+    [SerializeField] private int startingIndex = 0;
+
+    [Header("Ссылки")]
+    [SerializeField] private Transform weaponSocket;
+    [SerializeField] private MeleeWeapon meleeWeapon;
+    [SerializeField] private string oldSwordName = "Sword2";
+
+    private int currentIndex;
+    private GameObject currentModel;
+    private Animator animator;
+
+    private static int savedIndex = -1;
+
+    public event Action<int> WeaponChanged;
+
+    public WeaponDefinition[] Weapons => weapons;
+
+    public WeaponDefinition CurrentWeapon =>
+        weapons != null && currentIndex >= 0 && currentIndex < weapons.Length
+            ? weapons[currentIndex]
+            : null;
+
+    public int CurrentIndex => currentIndex;
+
+    public PlayerAnimation.AttackStyle AttackStyle =>
+        CurrentWeapon != null ? CurrentWeapon.attackStyle : PlayerAnimation.AttackStyle.OneHanded;
+
+    public float CurrentAttackCooldown =>
+        CurrentWeapon != null ? Mathf.Max(0.1f, CurrentWeapon.attackCooldown) : 0.55f;
+
+    /// <summary>Оружие можно менять только до старта первой волны.</summary>
+    public bool CanSelectWeapon =>
+        WaveManager.Instance == null || WaveManager.Instance.CurrentWave <= 0;
+
+    private void Awake()
+    {
+        animator = GetComponentInChildren<Animator>(true);
+
+        if (weaponSocket == null && animator != null)
+        {
+            weaponSocket = animator.GetBoneTransform(HumanBodyBones.RightHand);
+        }
+
+        if (meleeWeapon == null)
+        {
+            meleeWeapon = GetComponentInChildren<MeleeWeapon>(true);
+        }
+    }
+
+    private void Start()
+    {
+        if (savedIndex >= 0 && savedIndex < weapons.Length)
+        {
+            startingIndex = savedIndex;
+        }
+
+        RemoveOldSwordVisual();
+
+        if (weapons != null && weapons.Length > 0)
+        {
+            ApplyWeapon(Mathf.Clamp(startingIndex, 0, weapons.Length - 1), true);
+        }
+    }
+
+    private void Update()
+    {
+        if (!CanSelectWeapon) return;
+
+        if (Input.GetKeyDown(KeyCode.F1)) SelectWeapon(0);
+        else if (Input.GetKeyDown(KeyCode.F2)) SelectWeapon(1);
+        else if (Input.GetKeyDown(KeyCode.F3)) SelectWeapon(2);
+        else if (Input.GetKeyDown(KeyCode.F4)) SelectWeapon(3);
+    }
+
+    /// <summary>Возвращает true, если оружие действительно сменилось.</summary>
+    public bool SelectWeapon(int index)
+    {
+        if (!CanSelectWeapon) return false;
+        if (weapons == null || index < 0 || index >= weapons.Length) return false;
+        if (index == currentIndex && currentModel != null) return false;
+
+        ApplyWeapon(index, false);
+        return true;
+    }
+
+    private void ApplyWeapon(int index, bool force)
+    {
+        if (weapons == null || index < 0 || index >= weapons.Length) return;
+
+        WeaponDefinition definition = weapons[index];
+        if (definition == null || definition.modelPrefab == null)
+        {
+            Debug.LogWarning("[WeaponSystem] У оружия " + index + " не назначен префаб модели.");
+            return;
+        }
+
+        // Зону урона вынимаем из старой модели до её уничтожения
+        if (meleeWeapon != null)
+        {
+            meleeWeapon.transform.SetParent(transform, false);
+        }
+
+        Transform socket = weaponSocket != null ? weaponSocket : transform;
+
+        if (currentModel != null)
+        {
+            Destroy(currentModel);
+            currentModel = null;
+        }
+
+        // Страховка от «залипших» моделей: удаляем все дочерние объекты оружия.
+        DestroyStaleWeaponModels(socket);
+
+        currentModel = Instantiate(definition.modelPrefab, socket);
+        currentModel.name = "Weapon_" + definition.displayName;
+        currentModel.transform.localPosition = definition.gripLocalPosition;
+        currentModel.transform.localRotation =
+            Quaternion.Euler(definition.gripLocalEuler) * Quaternion.Euler(0f, definition.gripRoll, 0f);
+        currentModel.transform.localScale = definition.gripLocalScale;
+
+        SetLayerRecursively(currentModel, gameObject.layer);
+
+        currentIndex = index;
+        savedIndex = index;
+
+        Debug.Log($"[WeaponSystem] Выбрано оружие: {definition.displayName}");
+
+        if (meleeWeapon != null)
+        {
+            meleeWeapon.transform.SetParent(currentModel.transform, false);
+            meleeWeapon.transform.localPosition = Vector3.zero;
+            meleeWeapon.transform.localRotation = Quaternion.identity;
+            meleeWeapon.transform.localScale = Vector3.one;
+
+            meleeWeapon.damage = definition.damage;
+            meleeWeapon.hitRadius = definition.hitRadius;
+            meleeWeapon.attackArc = definition.attackArc;
+
+            BoxCollider box = meleeWeapon.GetComponent<BoxCollider>();
+            if (box != null)
+            {
+                box.isTrigger = true;
+                box.center = Vector3.zero;
+                box.size = new Vector3(0.7f, 1.87f, 0.7f);
+            }
+        }
+
+        WeaponChanged?.Invoke(index);
+    }
+
+    private void RemoveOldSwordVisual()
+    {
+        if (string.IsNullOrEmpty(oldSwordName)) return;
+
+        Transform root = weaponSocket != null ? weaponSocket : transform;
+        Transform oldSword = FindChildByName(root, oldSwordName);
+        if (oldSword == null) return;
+
+        if (meleeWeapon != null &&
+            (meleeWeapon.transform == oldSword || meleeWeapon.transform.IsChildOf(oldSword)))
+        {
+            meleeWeapon.transform.SetParent(transform, false);
+            meleeWeapon.transform.localPosition = Vector3.zero;
+            meleeWeapon.transform.localRotation = Quaternion.identity;
+            meleeWeapon.transform.localScale = Vector3.one;
+        }
+
+        Destroy(oldSword.gameObject);
+    }
+
+    private static void DestroyStaleWeaponModels(Transform socket)
+    {
+        if (socket == null) return;
+
+        for (int i = socket.childCount - 1; i >= 0; i--)
+        {
+            Transform child = socket.GetChild(i);
+            if (!child.name.StartsWith("Weapon_", System.StringComparison.Ordinal)) continue;
+
+            // Зону урона не трогаем — она уже вынута из модели.
+            MeleeWeapon zone = child.GetComponentInChildren<MeleeWeapon>(true);
+            if (zone != null) zone.transform.SetParent(null, false);
+
+            Destroy(child.gameObject);
+        }
+    }
+
+    private static Transform FindChildByName(Transform root, string name)    {
+        if (root == null) return null;
+        if (root.name == name) return root;
+
+        for (int i = 0; i < root.childCount; i++)
+        {
+            Transform found = FindChildByName(root.GetChild(i), name);
+            if (found != null) return found;
+        }
+
+        return null;
+    }
+
+    private static void SetLayerRecursively(GameObject obj, int layer)
+    {
+        if (obj == null) return;
+        obj.layer = layer;
+        foreach (Transform child in obj.transform)
+        {
+            SetLayerRecursively(child.gameObject, layer);
+        }
+    }
+}

@@ -1,0 +1,407 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.UI;
+
+/// <summary>
+/// Система волн: зомби набегают волнами, между волнами передышка.
+/// Каждая 5-я волна приводит мини-босса.
+/// </summary>
+public class WaveManager : MonoBehaviour
+{
+    public static WaveManager Instance { get; private set; }
+
+    public enum Phase { Intermission, Spawning, Fighting, Stopped }
+
+    [Header("Префабы")]
+    [SerializeField] private GameObject zombiePrefab;
+    [SerializeField] private GameObject bossPrefab;
+
+    [Header("Тайминги")]
+    [Tooltip("Задержка перед самой первой волной")]
+    [SerializeField] private float firstWaveDelay = 12f;
+    [Tooltip("Пауза между волнами")]
+    [SerializeField] private float timeBetweenWaves = 20f;
+    [Tooltip("Интервал между появлением зомби внутри волны")]
+    [SerializeField] private float spawnInterval = 0.7f;
+
+    [Header("Количество зомби")]
+    [SerializeField] private int baseZombieCount = 4;
+    [SerializeField] private int zombiesPerWave = 2;
+    [SerializeField] private int maxZombiesPerWave = 40;
+    [Tooltip("Сколько зомби может быть живо одновременно")]
+    [SerializeField] private int maxAlive = 25;
+
+    [Header("Точки появления")]
+    [SerializeField] private float spawnRadiusMin = 17f;
+    [SerializeField] private float spawnRadiusMax = 26f;
+
+    [Header("Сложность")]
+    [Tooltip("Прибавка HP зомби за каждую волну (0.18 = +18%)")]
+    [SerializeField] private float healthPerWave = 0.18f;
+    [Tooltip("Прибавка урона зомби за каждую волну")]
+    [SerializeField] private float damagePerWave = 0.12f;
+
+    [Header("Мини-босс")]
+    [Tooltip("Каждая N-я волна — с мини-боссом")]
+    [SerializeField] private int bossEveryNWaves = 5;
+    [SerializeField] private float bossHealthMultiplier = 5f;
+    [SerializeField] private float bossDamageMultiplier = 2.2f;
+    [SerializeField] private float bossScale = 1.7f;
+
+    [Header("HUD")]
+    [SerializeField] private bool showHud = true;
+
+    public int CurrentWave { get; private set; }
+    public int AliveCount => alive.Count;
+    public int RemainingToSpawn => toSpawn;
+    public float Countdown => countdown;
+    public Phase CurrentPhase => phase;
+    public bool IsBossWave { get; private set; }
+    public int NextBossWave => Mathf.Max(1, ((CurrentWave / Mathf.Max(1, bossEveryNWaves)) + 1) * Mathf.Max(1, bossEveryNWaves));
+
+    private Phase phase = Phase.Intermission;
+    private float countdown;
+    private float spawnTimer;
+    private int toSpawn;
+
+    private readonly List<EnemyHealth> alive = new List<EnemyHealth>();
+
+    // HUD
+    private Font uiFont;
+    private Text titleText;
+    private Text infoText;
+    private Image titleBackground;
+
+    private static readonly Color NormalColor = new Color(0.06f, 0.07f, 0.09f, 0.72f);
+    private static readonly Color BossColor = new Color(0.42f, 0.05f, 0.05f, 0.82f);
+
+    private void Awake()
+    {
+        if (Instance == null) Instance = this;
+        else Destroy(gameObject);
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    private void Start()
+    {
+        CurrentWave = 0;
+        countdown = firstWaveDelay;
+        phase = Phase.Intermission;
+
+        if (showHud) BuildHud();
+        RefreshHud();
+    }
+
+    private void Update()
+    {
+        switch (phase)
+        {
+            case Phase.Intermission:
+                countdown -= Time.deltaTime;
+                if (countdown <= 0f) StartWave();
+                break;
+
+            case Phase.Spawning:
+                spawnTimer -= Time.deltaTime;
+                if (spawnTimer <= 0f)
+                {
+                    spawnTimer = spawnInterval;
+                    if (toSpawn > 0) SpawnOne();
+                }
+
+                if (toSpawn <= 0)
+                {
+                    phase = Phase.Fighting;
+                }
+                break;
+
+            case Phase.Fighting:
+                PruneDead();
+                if (alive.Count == 0 && toSpawn == 0)
+                {
+                    FinishWave();
+                }
+                break;
+        }
+
+        RefreshHud();
+    }
+
+    // ==========================================================
+    // Волны
+    // ==========================================================
+
+    private void StartWave()
+    {
+        CurrentWave++;
+        IsBossWave = CurrentWave % Mathf.Max(1, bossEveryNWaves) == 0;
+
+        toSpawn = Mathf.Min(maxZombiesPerWave, baseZombieCount + (CurrentWave - 1) * zombiesPerWave);
+        phase = Phase.Spawning;
+        spawnTimer = 0.5f;
+        countdown = 0f;
+
+        Debug.Log($"[Волны] Волна {CurrentWave} началась. Зомби: {toSpawn}" + (IsBossWave ? " + МИНИ-БОСС" : ""));
+
+        if (IsBossWave) SpawnBoss();
+    }
+
+    private void FinishWave()
+    {
+        phase = Phase.Intermission;
+        countdown = timeBetweenWaves;
+
+        Debug.Log($"[Волны] Волна {CurrentWave} отбита. Следующая через {timeBetweenWaves:0} сек.");
+    }
+
+    private void SpawnOne()
+    {
+        if (zombiePrefab == null)
+        {
+            Debug.LogError("[Волны] Не назначен префаб зомби!");
+            toSpawn = 0;
+            return;
+        }
+
+        if (alive.Count >= maxAlive)
+        {
+            // Ждём, пока освободится место
+            return;
+        }
+
+        if (!TryFindSpawnPosition(out Vector3 position)) return;
+
+        GameObject instance = Instantiate(zombiePrefab, position, Quaternion.identity);
+
+        EnemyHealth health = instance.GetComponent<EnemyHealth>();
+        if (health != null)
+        {
+            float hp = 100f * (1f + healthPerWave * (CurrentWave - 1));
+            float dmg = 5f * (1f + damagePerWave * (CurrentWave - 1));
+            health.Configure(hp, dmg, 1f, false);
+            alive.Add(health);
+        }
+
+        toSpawn--;
+    }
+
+    private void SpawnBoss()
+    {
+        GameObject prefab = bossPrefab != null ? bossPrefab : zombiePrefab;
+        if (prefab == null) return;
+
+        if (!TryFindSpawnPosition(out Vector3 position)) return;
+
+        GameObject instance = Instantiate(prefab, position, Quaternion.identity);
+
+        EnemyHealth health = instance.GetComponent<EnemyHealth>();
+        if (health != null)
+        {
+            float hp = 100f * (1f + healthPerWave * (CurrentWave - 1)) * bossHealthMultiplier;
+            float dmg = 5f * (1f + damagePerWave * (CurrentWave - 1)) * bossDamageMultiplier;
+            health.Configure(hp, dmg, bossScale, true);
+            alive.Add(health);
+        }
+
+        Debug.Log($"[Волны] Мини-босс появился на волне {CurrentWave}!");
+    }
+
+    private bool TryFindSpawnPosition(out Vector3 position)
+    {
+        position = Vector3.zero;
+
+        Vector3 center = transform.position;
+        GameObject player = GameObject.FindGameObjectWithTag("Player");
+        if (player != null) center = player.transform.position;
+
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            float radius = Random.Range(spawnRadiusMin, spawnRadiusMax);
+
+            Vector3 candidate = center + new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius) + Vector3.up;
+
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 6f, NavMesh.AllAreas))
+            {
+                position = hit.position + Vector3.up * 0.1f;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void PruneDead()
+    {
+        for (int i = alive.Count - 1; i >= 0; i--)
+        {
+            EnemyHealth zombie = alive[i];
+            if (zombie == null || zombie.IsDead)
+            {
+                alive.RemoveAt(i);
+            }
+        }
+    }
+
+    // ==========================================================
+    // Внешние вызовы
+    // ==========================================================
+
+    public void OnZombieKilled(EnemyHealth zombie)
+    {
+        alive.Remove(zombie);
+    }
+
+    public void StopWaves()
+    {
+        phase = Phase.Stopped;
+        toSpawn = 0;
+
+        Debug.Log("[Волны] Остановлены.");
+    }
+
+    public void StartWaves()
+    {
+        if (phase != Phase.Stopped) return;
+
+        alive.Clear();
+        toSpawn = 0;
+        phase = Phase.Intermission;
+        countdown = 5f;
+
+        Debug.Log("[Волны] Перезапуск.");
+    }
+
+    // ==========================================================
+    // HUD
+    // ==========================================================
+
+    private void BuildHud()
+    {
+        uiFont = LoadFont();
+
+        GameObject canvasGo = new GameObject("WaveCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+        canvasGo.transform.SetParent(transform, false);
+
+        Canvas canvas = canvasGo.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 90;
+
+        CanvasScaler scaler = canvasGo.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        RectTransform panel = CreateRect("WavePanel", canvasGo.transform);
+        panel.anchorMin = new Vector2(0.5f, 1f);
+        panel.anchorMax = new Vector2(0.5f, 1f);
+        panel.pivot = new Vector2(0.5f, 1f);
+        panel.sizeDelta = new Vector2(560f, 96f);
+        panel.anchoredPosition = new Vector2(0f, -18f);
+
+        titleBackground = panel.gameObject.AddComponent<Image>();
+        titleBackground.color = NormalColor;
+
+        RectTransform titleRect = CreateRect("Title", panel);
+        titleRect.anchorMin = new Vector2(0f, 1f);
+        titleRect.anchorMax = new Vector2(1f, 1f);
+        titleRect.pivot = new Vector2(0.5f, 1f);
+        titleRect.offsetMin = new Vector2(12f, 0f);
+        titleRect.offsetMax = new Vector2(-12f, -6f);
+        titleRect.sizeDelta = new Vector2(-24f, 48f);
+
+        titleText = titleRect.gameObject.AddComponent<Text>();
+        titleText.font = uiFont;
+        titleText.fontSize = 38;
+        titleText.fontStyle = FontStyle.Bold;
+        titleText.alignment = TextAnchor.MiddleCenter;
+        titleText.color = Color.white;
+
+        RectTransform infoRect = CreateRect("Info", panel);
+        infoRect.anchorMin = new Vector2(0f, 0f);
+        infoRect.anchorMax = new Vector2(1f, 0f);
+        infoRect.pivot = new Vector2(0.5f, 0f);
+        infoRect.offsetMin = new Vector2(12f, 6f);
+        infoRect.offsetMax = new Vector2(-12f, 0f);
+        infoRect.sizeDelta = new Vector2(-24f, 38f);
+
+        infoText = infoRect.gameObject.AddComponent<Text>();
+        infoText.font = uiFont;
+        infoText.fontSize = 24;
+        infoText.alignment = TextAnchor.MiddleCenter;
+        infoText.color = new Color(0.9f, 0.9f, 0.92f);
+    }
+
+    private void RefreshHud()
+    {
+        if (titleText == null) return;
+
+        if (phase == Phase.Stopped)
+        {
+            titleText.text = "ВОЛНЫ ОСТАНОВЛЕНЫ";
+            infoText.text = "";
+            titleBackground.color = NormalColor;
+            return;
+        }
+
+        if (CurrentWave <= 0)
+        {
+            titleText.text = "ПОДГОТОВЬСЯ";
+            infoText.text = "Первая волна через " + Mathf.CeilToInt(Mathf.Max(0f, countdown)) + " сек";
+            titleBackground.color = NormalColor;
+            return;
+        }
+
+        if (IsBossWave)
+        {
+            titleText.text = "ВОЛНА " + CurrentWave + " — МИНИ-БОСС";
+            titleBackground.color = BossColor;
+        }
+        else
+        {
+            titleText.text = "ВОЛНА " + CurrentWave;
+            titleBackground.color = NormalColor;
+        }
+
+        switch (phase)
+        {
+            case Phase.Intermission:
+                infoText.text = "Волна отбита! Следующая через " + Mathf.CeilToInt(Mathf.Max(0f, countdown)) + " сек";
+                break;
+            case Phase.Spawning:
+                infoText.text = "Зомби идут... Осталось: " + (alive.Count + toSpawn);
+                break;
+            case Phase.Fighting:
+                infoText.text = "Осталось зомби: " + alive.Count;
+                break;
+        }
+    }
+
+    private static RectTransform CreateRect(string name, Transform parent)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Font LoadFont()
+    {
+        Font font = null;
+
+        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
+        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
+
+        if (font == null)
+        {
+            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
+            if (fonts != null && fonts.Length > 0) font = fonts[0];
+        }
+
+        return font;
+    }
+}

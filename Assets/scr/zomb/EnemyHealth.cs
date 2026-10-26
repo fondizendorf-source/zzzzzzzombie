@@ -1,0 +1,342 @@
+using UnityEngine;
+using System.Collections.Generic;
+using UnityEngine.AI;
+
+/// <summary>
+/// Здоровье зомби, стан от удара, мгновенное разлетание на части при смерти
+/// (без анимации смерти) и награда золотом.
+/// </summary>
+public class EnemyHealth : MonoBehaviour
+{
+    [Header("Настройки здоровья")]
+    [SerializeField] private float maxHealth = 100f;
+    private float currentHealth;
+    private bool configured = false;
+    private bool isDying = false;
+
+    private Animator animator;
+    private Collider mainCollider;
+    private NavMeshAgent agent;
+    private ZombieAI zombieAI;
+    private GameObject player;
+    private readonly List<Transform> ragdollBones = new List<Transform>();
+
+    [Header("Стан при получении урона")]
+    [Tooltip("Сколько секунд зомби стоит оглушённый после удара")]
+    [SerializeField] private float stunDuration = 0.35f;
+
+    [Header("Настройки расчленёнки")]
+    [Tooltip("Префаб куска мяса с Rigidbody и Collider")]
+    [SerializeField] private GameObject meatChunkPrefab;
+
+    [Header("Сила физического импульса")]
+    [Tooltip("Для мощного отлёта ставьте значение в районе 30 - 50")]
+    [SerializeField] private float explosionForce = 35f;
+
+    [Header("Настройки награды")]
+    [SerializeField] private int minGoldReward = 5;
+    [SerializeField] private int maxGoldReward = 12;
+
+    private static readonly int HitHash = Animator.StringToHash("Hit");
+    private bool hasHitParam;
+
+    public bool IsDead => currentHealth <= 0f;
+    public bool IsBoss { get; private set; }
+    public float MaxHealth => maxHealth;
+
+    private void Awake()
+    {
+        if (!configured)
+        {
+            currentHealth = maxHealth;
+        }
+
+        animator = GetComponent<Animator>();
+        mainCollider = GetComponent<Collider>();
+        agent = GetComponent<NavMeshAgent>();
+        zombieAI = GetComponent<ZombieAI>();
+
+        CacheAnimatorParameters();
+
+        player = GameObject.FindGameObjectWithTag("Player");
+
+        Transform[] allTransforms = GetComponentsInChildren<Transform>();
+        foreach (Transform t in allTransforms)
+        {
+            if (t != transform) ragdollBones.Add(t);
+        }
+
+        SetRagdollKinematic(true);
+    }
+
+    private void CacheAnimatorParameters()
+    {
+        if (animator == null) return;
+
+        AnimatorControllerParameter[] parameters = animator.parameters;
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            if (parameters[i].nameHash == HitHash)
+            {
+                hasHitParam = true;
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Настройка зомби для конкретной волны. Вызывается сразу после Instantiate.
+    /// </summary>
+    public void Configure(float health, float damage, float scale, bool boss)
+    {
+        configured = true;
+        IsBoss = boss;
+
+        maxHealth = Mathf.Max(1f, health);
+        currentHealth = maxHealth;
+
+        transform.localScale = Vector3.one * Mathf.Max(0.1f, scale);
+
+        ZombieAI ai = GetComponent<ZombieAI>();
+        if (ai != null)
+        {
+            ai.damage = Mathf.Max(1f, damage);
+            if (boss)
+            {
+                ai.attackRate = Mathf.Max(0.6f, ai.attackRate * 0.75f);
+                ai.attackDistance = ai.attackDistance * 1.15f;
+            }
+        }
+
+        NavMeshAgent navAgent = GetComponent<NavMeshAgent>();
+        if (navAgent != null)
+        {
+            navAgent.radius *= scale;
+            navAgent.height *= scale;
+            // baseOffset уже масштабируется вместе с Transform, поэтому умножать его ещё раз нельзя:
+            // иначе мини-босс поднимается над землёй примерно на метр.
+            if (boss) navAgent.speed *= 0.85f;
+        }
+
+        if (boss)
+        {
+            gameObject.name = "ZombieBoss";
+            TintBoss();
+        }
+    }
+
+    /// <summary>Мини-босс заметно отличается по цвету от обычных зомби.</summary>
+    private void TintBoss()
+    {
+        Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+
+        foreach (Renderer renderer in renderers)
+        {
+            if (renderer == null) continue;
+
+            Material[] materials = renderer.materials;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                Material material = materials[i];
+                if (material == null) continue;
+
+                Color baseColor = material.HasProperty("_BaseColor")
+                    ? material.GetColor("_BaseColor")
+                    : material.color;
+
+                Color bossColor = Color.Lerp(baseColor, new Color(0.55f, 0.03f, 0.03f), 0.65f);
+
+                if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", bossColor);
+                else material.color = bossColor;
+            }
+        }
+    }
+
+    public void TakeDamage(float damage)
+    {
+        if (IsDead || isDying) return;
+
+        currentHealth -= damage;
+
+        if (currentHealth <= 0f)
+        {
+            currentHealth = 0f;
+            Die();
+            return;
+        }
+
+        // Стан и анимация получения урона
+        if (zombieAI != null) zombieAI.Stun(stunDuration);
+
+        if (animator != null && hasHitParam)
+        {
+            animator.SetTrigger(HitHash);
+        }
+    }
+
+    private void Die()
+    {
+        if (isDying) return;
+        isDying = true;
+
+        Debug.Log($"[Zombie] {gameObject.name} уничтожен!");
+
+        if (WaveManager.Instance != null)
+        {
+            WaveManager.Instance.OnZombieKilled(this);
+        }
+
+        if (EconomyManager.Instance != null)
+        {
+            int randomGold = Random.Range(minGoldReward, maxGoldReward + 1);
+            if (IsBoss) randomGold *= 8;
+
+            EconomyManager.Instance.AddResource("gold", randomGold);
+        }
+
+        if (zombieAI != null) zombieAI.DisableAI();
+        if (agent != null) agent.enabled = false;
+
+        // Никакой анимации смерти и задержки: сразу выключаем Animator,
+        // чтобы рэгдолл-кости могли свободно разлететься.
+        if (animator != null) animator.enabled = false;
+
+        if (mainCollider != null) mainCollider.enabled = false;
+
+        // Отвязываем от родительских объектов, если зомби был в группе
+        transform.SetParent(null);
+
+        Vector3 pushDirection = Vector3.forward;
+        if (player != null)
+        {
+            pushDirection = (transform.position - player.transform.position).normalized;
+        }
+
+        DismemberAndSpawnMeat(pushDirection);
+        ExplodeRagdoll(pushDirection);
+
+        int ragdollLayer = LayerMask.NameToLayer("Ragdoll");
+        if (ragdollLayer != -1) SetLayerRecursively(gameObject, ragdollLayer);
+
+        Destroy(gameObject, 6f);
+    }
+
+    private void ExplodeRagdoll(Vector3 pushDirection)
+    {
+        Rigidbody[] bodyParts = GetComponentsInChildren<Rigidbody>();
+        float force = Mathf.Max(10f, explosionForce) * 1.35f;
+
+        foreach (Rigidbody rb in bodyParts)
+        {
+            if (rb == null || rb.gameObject == gameObject) continue;
+
+            rb.isKinematic = false;
+            rb.useGravity = true;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+
+            Vector3 randomOffset = new Vector3(
+                Random.Range(-0.35f, 0.35f),
+                Random.Range(0.35f, 0.75f),
+                Random.Range(-0.35f, 0.35f));
+
+            Vector3 totalForce = (pushDirection + randomOffset).normalized;
+            rb.AddForce(totalForce * force, ForceMode.Impulse);
+
+            Vector3 torque = new Vector3(
+                Random.Range(-1f, 1f),
+                Random.Range(-1f, 1f),
+                Random.Range(-1f, 1f));
+            rb.AddTorque(torque * force * 0.15f, ForceMode.Impulse);
+        }
+    }
+
+    private void DismemberAndSpawnMeat(Vector3 baseDirection)
+    {
+        List<Transform> validBones = new List<Transform>();
+
+        foreach (Transform bone in ragdollBones)
+        {
+            if (bone == null) continue;
+            string name = bone.name.ToLower();
+            if (name.Contains("shin") || name.Contains("forearm") || name.Contains("head") ||
+                name.Contains("neck") || name.Contains("thigh") || name.Contains("arm") ||
+                name.Contains("shoulder"))
+            {
+                validBones.Add(bone);
+            }
+        }
+
+        if (validBones.Count == 0 || meatChunkPrefab == null) return;
+
+        int actualParts = Mathf.Min(Random.Range(4, 7), validBones.Count);
+        float force = Mathf.Max(10f, explosionForce) * 1.9f;
+
+        for (int i = 0; i < actualParts; i++)
+        {
+            int randomIndex = Random.Range(0, validBones.Count);
+            Transform targetBone = validBones[randomIndex];
+
+            if (targetBone != null)
+            {
+                GameObject chunk = Instantiate(meatChunkPrefab, targetBone.position, targetBone.rotation);
+
+                Rigidbody chunkRb = chunk.GetComponent<Rigidbody>();
+                if (chunkRb != null)
+                {
+                    chunkRb.isKinematic = false;
+                    chunkRb.useGravity = true;
+                    chunkRb.interpolation = RigidbodyInterpolation.Interpolate;
+
+                    Vector3 randomDir = baseDirection + new Vector3(
+                        Random.Range(-0.6f, 0.6f),
+                        Random.Range(0.5f, 1.1f),
+                        Random.Range(-0.6f, 0.6f));
+
+                    chunkRb.AddForce(randomDir.normalized * force, ForceMode.Impulse);
+                    chunkRb.AddTorque(Random.insideUnitSphere * force * 0.25f, ForceMode.Impulse);
+                }
+
+                int ragdollLayer = LayerMask.NameToLayer("Ragdoll");
+                if (ragdollLayer != -1) SetLayerRecursively(chunk, ragdollLayer);
+                Destroy(chunk, 5f);
+
+                targetBone.localScale = Vector3.zero;
+                foreach (Transform child in targetBone.GetComponentsInChildren<Transform>())
+                {
+                    child.localScale = Vector3.zero;
+
+                    Rigidbody childRb = child.GetComponent<Rigidbody>();
+                    if (childRb != null) childRb.isKinematic = true;
+                }
+
+                Rigidbody targetRb = targetBone.GetComponent<Rigidbody>();
+                if (targetRb != null) targetRb.isKinematic = true;
+            }
+
+            validBones.RemoveAt(randomIndex);
+        }
+    }
+
+    private void SetRagdollKinematic(bool state)
+    {
+        Rigidbody[] rbs = GetComponentsInChildren<Rigidbody>();
+        foreach (Rigidbody rb in rbs)
+        {
+            if (rb.gameObject != gameObject)
+            {
+                rb.isKinematic = state;
+            }
+        }
+    }
+
+    private void SetLayerRecursively(GameObject obj, int newLayer)
+    {
+        if (obj == null) return;
+        obj.layer = newLayer;
+        foreach (Transform child in obj.transform)
+        {
+            if (child == null) continue;
+            SetLayerRecursively(child.gameObject, newLayer);
+        }
+    }
+}
