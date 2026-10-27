@@ -58,11 +58,41 @@ public class WeaponSystem : MonoBehaviour
         CurrentWeapon != null ? CurrentWeapon.attackStyle : PlayerAnimation.AttackStyle.OneHanded;
 
     public float CurrentAttackCooldown =>
-        CurrentWeapon != null ? Mathf.Max(0.1f, CurrentWeapon.attackCooldown) : 0.55f;
+        (CurrentWeapon != null ? Mathf.Max(0.1f, CurrentWeapon.attackCooldown) : 0.55f) /
+        Mathf.Max(0.1f, UpgradeSystem.AttackSpeedMultiplier);
 
-    /// <summary>Оружие можно менять только до старта первой волны.</summary>
-    public bool CanSelectWeapon =>
-        WaveManager.Instance == null || WaveManager.Instance.CurrentWave <= 0;
+    /// <summary>
+    /// Оружие можно менять до первой волны и в перерыве после каждой 10-й волны.
+    /// </summary>
+    public bool CanSelectWeapon
+    {
+        get
+        {
+            if (GameTime.IsPaused) return false;
+
+            WaveManager waves = WaveManager.Instance;
+            if (waves == null) return true;
+            if (waves.CurrentWave <= 0) return true;
+            return waves.IsWeaponSwapWindow;
+        }
+    }
+
+    public bool IsMilestoneSwap =>
+        WaveManager.Instance != null && WaveManager.Instance.IsWeaponSwapWindow;
+
+    /// <summary>Урон оружия с учётом улучшений — для HUD.</summary>
+    public float GetEffectiveDamage(int index)
+    {
+        if (weapons == null || index < 0 || index >= weapons.Length || weapons[index] == null) return 0f;
+        return weapons[index].damage * UpgradeSystem.DamageMultiplier;
+    }
+
+    /// <summary>Радиус удара с учётом улучшений — для HUD.</summary>
+    public float GetEffectiveRadius(int index)
+    {
+        if (weapons == null || index < 0 || index >= weapons.Length || weapons[index] == null) return 0f;
+        return weapons[index].hitRadius * UpgradeSystem.HitRadiusMultiplier;
+    }
 
     private void Awake()
     {
@@ -96,12 +126,20 @@ public class WeaponSystem : MonoBehaviour
 
     private void Update()
     {
+        if (GameTime.IsPaused) return;
         if (!CanSelectWeapon) return;
 
         if (Input.GetKeyDown(KeyCode.F1)) SelectWeapon(0);
         else if (Input.GetKeyDown(KeyCode.F2)) SelectWeapon(1);
         else if (Input.GetKeyDown(KeyCode.F3)) SelectWeapon(2);
         else if (Input.GetKeyDown(KeyCode.F4)) SelectWeapon(3);
+    }
+
+    /// <summary>Пересчитывает характеристики текущего оружия после улучшений.</summary>
+    public void RefreshCurrentWeapon()
+    {
+        if (weapons == null || weapons.Length == 0) return;
+        ApplyWeapon(Mathf.Clamp(currentIndex, 0, weapons.Length - 1), true);
     }
 
     /// <summary>Возвращает true, если оружие действительно сменилось.</summary>
@@ -164,8 +202,8 @@ public class WeaponSystem : MonoBehaviour
             meleeWeapon.transform.localRotation = Quaternion.identity;
             meleeWeapon.transform.localScale = Vector3.one;
 
-            meleeWeapon.damage = definition.damage;
-            meleeWeapon.hitRadius = definition.hitRadius;
+            meleeWeapon.damage = definition.damage * UpgradeSystem.DamageMultiplier;
+            meleeWeapon.hitRadius = definition.hitRadius * UpgradeSystem.HitRadiusMultiplier;
             meleeWeapon.attackArc = definition.attackArc;
 
             BoxCollider box = meleeWeapon.GetComponent<BoxCollider>();

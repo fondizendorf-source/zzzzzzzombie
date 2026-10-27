@@ -62,13 +62,19 @@ public class DeathScreenUI : MonoBehaviour
 
         // --- Подзаголовок ---
         RectTransform subRect = CreateRect("Subtitle", canvasGo.transform);
-        Center(subRect, new Vector2(1000f, 90f), new Vector2(0f, 30f));
+        Center(subRect, new Vector2(1100f, 150f), new Vector2(0f, 20f));
         Text subtitle = subRect.gameObject.AddComponent<Text>();
         subtitle.font = uiFont;
-        subtitle.fontSize = 36;
+        subtitle.fontSize = 34;
         subtitle.color = new Color(1f, 0.88f, 0.88f);
         subtitle.alignment = TextAnchor.MiddleCenter;
-        subtitle.text = "Зомби добрались до тебя";
+
+        WaveManager waves = FindFirstObjectByType<WaveManager>();
+        int wave = waves != null ? waves.CurrentWave : 0;
+        int best = waves != null ? waves.BestWave : PlayerPrefs.GetInt(UpgradeSystem.BestWaveKey, 0);
+
+        subtitle.text = "Зомби добрались до тебя\nВолна " + wave + "   •   Рекорд: " + best +
+                        (waves != null && waves.NewRecord ? "\nНОВЫЙ РЕКОРД!" : string.Empty);
 
         // --- Кнопка «Заново» ---
         RectTransform buttonRect = CreateRect("RestartButton", canvasGo.transform);
@@ -117,6 +123,7 @@ public class DeathScreenUI : MonoBehaviour
     private void Restart()
     {
         Time.timeScale = 1f;
+        GameTime.ClearPauses();
 
         Scene current = SceneManager.GetActiveScene();
 
@@ -146,6 +153,9 @@ public class DeathScreenUI : MonoBehaviour
     /// </summary>
     private void SoftRestart()
     {
+        GameTime.ClearPauses();
+        UpgradeSystem.ResetRun();
+
         EnemyHealth[] zombies = FindObjectsByType<EnemyHealth>(FindObjectsSortMode.None);
         foreach (EnemyHealth zombie in zombies)
         {

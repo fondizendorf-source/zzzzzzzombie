@@ -66,6 +66,7 @@ public class PlayerController : MonoBehaviour
     {
         UpdateCursorMode();
 
+        if (GameTime.IsPaused) return;
         if (IsDead) return;
 
         // Во время расстановки постройки ЛКМ занята установкой, а не ударом
@@ -102,6 +103,12 @@ public class PlayerController : MonoBehaviour
     void FixedUpdate()
     {
         if (mainCamera == null || IsDead) return;
+
+        if (GameTime.IsPaused)
+        {
+            UpdateAnimation(0f, false);
+            return;
+        }
 
         // Страховка: если событие конца атаки не пришло (например, зомби прервал), не залипаем
         if (!canMove && Time.time > attackLockUntil)
@@ -151,6 +158,7 @@ public class PlayerController : MonoBehaviour
             if (moveDirection != Vector3.zero)
             {
                 float speed = isRunning ? moveSpeed * runMultiplier : moveSpeed;
+                speed *= Mathf.Max(0.2f, UpgradeSystem.MoveSpeedMultiplier);
                 transform.position += moveDirection * speed * Time.fixedDeltaTime;
             }
         }
@@ -200,12 +208,13 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    /// <summary>Курсор свободен только в строительстве и на экране смерти.</summary>
+    /// <summary>Курсор свободен в паузе, строительстве и на экране смерти.</summary>
     private void UpdateCursorMode()
     {
         bool placing = BuildManager.Instance != null && BuildManager.Instance.IsPlacing;
+        bool modal = GameTime.IsPaused;
 
-        if (!IsDead && !placing)
+        if (!IsDead && !placing && !modal)
         {
             if (Cursor.lockState != CursorLockMode.Locked) LockCursor();
         }

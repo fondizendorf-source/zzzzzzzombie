@@ -42,12 +42,15 @@ public class PlayerHealth : MonoBehaviour
 
     public bool IsDead => isDead;
 
+    /// <summary>Максимум здоровья с учётом улучшений забега.</summary>
+    public int EffectiveMaxHealth => maxHealth + UpgradeSystem.MaxHealthBonus;
+
     void Start()
     {
         startPosition = transform.position;
         startRotation = transform.rotation;
 
-        currentHealth = maxHealth;
+        currentHealth = EffectiveMaxHealth;
         playerAnimation = GetComponent<PlayerAnimation>();
         if (playerAnimation == null) playerAnimation = gameObject.AddComponent<PlayerAnimation>();
 
@@ -67,7 +70,7 @@ public class PlayerHealth : MonoBehaviour
         if (isDead) return;
 
         // Логика регенерации
-        if (currentHealth < maxHealth)
+        if (currentHealth < EffectiveMaxHealth)
         {
             if (Time.time - lastDamageTime >= regenDelay)
             {
@@ -82,10 +85,15 @@ public class PlayerHealth : MonoBehaviour
 
         // Уменьшаем здоровье
         currentHealth -= damage;
-        currentHealth = Mathf.Clamp(currentHealth, 0, maxHealth);
+        currentHealth = Mathf.Clamp(currentHealth, 0, EffectiveMaxHealth);
         
         // Запоминаем время получения урона
         lastDamageTime = Time.time;
+
+        GameAudio.PlayPlayerHurt();
+
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(0.24f);
         
         // Обновляем UI
         UpdateHealthUI();
@@ -103,9 +111,9 @@ public class PlayerHealth : MonoBehaviour
     private void RegenerateHealth()
     {
         regenTimer += Time.deltaTime;
-        if (regenTimer >= 1f / healthRegenRate)
+        if (regenTimer >= 1f / Mathf.Max(0.01f, healthRegenRate * UpgradeSystem.RegenMultiplier))
         {
-            currentHealth = Mathf.Min(currentHealth + 1, maxHealth);
+            currentHealth = Mathf.Min(currentHealth + 1, EffectiveMaxHealth);
             UpdateHealthUI();
             regenTimer = 0;
         }
@@ -115,14 +123,21 @@ public class PlayerHealth : MonoBehaviour
     {
         if (healthSlider != null)
         {
-            healthSlider.maxValue = maxHealth;
+            healthSlider.maxValue = EffectiveMaxHealth;
             healthSlider.value = currentHealth;
         }
         
         if (healthText != null)
         {
-            healthText.text = $"{currentHealth}/{maxHealth}";
+            healthText.text = $"{currentHealth}/{EffectiveMaxHealth}";
         }
+    }
+
+    /// <summary>Добавляет здоровье от улучшения и сразу лечит на ту же величину.</summary>
+    public void ApplyUpgradeHealth(int amount)
+    {
+        currentHealth = Mathf.Min(currentHealth + amount, EffectiveMaxHealth);
+        UpdateHealthUI();
     }
     
     System.Collections.IEnumerator ShowDamageEffect()
@@ -155,7 +170,7 @@ public class PlayerHealth : MonoBehaviour
     
     public void Heal(int amount)
     {
-        currentHealth = Mathf.Min(currentHealth + amount, maxHealth);
+        currentHealth = Mathf.Min(currentHealth + amount, EffectiveMaxHealth);
         UpdateHealthUI();
     }
 
@@ -166,7 +181,7 @@ public class PlayerHealth : MonoBehaviour
     public void Revive()
     {
         isDead = false;
-        currentHealth = maxHealth;
+        currentHealth = EffectiveMaxHealth;
         lastDamageTime = 0f;
         regenTimer = 0f;
 
@@ -193,6 +208,11 @@ public class PlayerHealth : MonoBehaviour
         isDead = true;
 
         Debug.Log("Игрок умер!");
+
+        GameAudio.PlayPlayerDeath();
+
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(0.55f);
 
         // Проигрываем анимацию смерти
         if (playerAnimation != null) playerAnimation.TriggerDeath();

@@ -37,11 +37,20 @@ public class CameraFollow : MonoBehaviour
     [Tooltip("Слои, сквозь которые камера не должна проходить")]
     [SerializeField] private LayerMask collisionMask = ~0;
 
+    [Header("Тряска камеры")]
+    [Tooltip("Насколько быстро затухает тряска")]
+    [SerializeField] private float shakeDecay = 3.2f;
+    [Tooltip("Максимальное смещение камеры при тряске")]
+    [SerializeField] private float shakeMaxOffset = 0.22f;
+    [Tooltip("Максимальный доворот камеры при тряске, градусы")]
+    [SerializeField] private float shakeMaxAngle = 3.5f;
+
     private float yaw;
     private float pitch;
     private float currentDistance;
     private bool initialized;
     private bool collisionActive;
+    private float shakeTrauma;
 
     public float Yaw => yaw;
     public float Pitch => pitch;
@@ -50,8 +59,16 @@ public class CameraFollow : MonoBehaviour
     public bool IsObstructed => collisionActive;
     public Transform Target => target;
 
+    /// <summary>Чувствительность мыши (настраивается в меню паузы).</summary>
+    public float MouseSensitivity
+    {
+        get => mouseSensitivity;
+        set => mouseSensitivity = Mathf.Clamp(value, 0.3f, 10f);
+    }
+
     private void Awake()
     {
+        mouseSensitivity = PlayerPrefs.GetFloat("MouseSensitivity", mouseSensitivity);
         BuildCollisionMask();
     }
 
@@ -84,6 +101,7 @@ public class CameraFollow : MonoBehaviour
         transform.position = pivot - GetOrbitRotation() * Vector3.forward * distance;
         ApplyInstantLook(pivot);
         collisionActive = false;
+        shakeTrauma = 0f;
         initialized = true;
     }
 
@@ -114,6 +132,7 @@ public class CameraFollow : MonoBehaviour
         currentDistance = Vector3.Distance(pivot, transform.position);
 
         ApplyInstantLook(pivot);
+        ApplyShake();
     }
 
     private void ReadMouseLook()
@@ -133,9 +152,39 @@ public class CameraFollow : MonoBehaviour
 
     private bool CanLookNow()
     {
+        if (Time.timeScale <= 0.0001f) return false;
+        if (GameTime.IsPaused) return false;
         if (Cursor.lockState != CursorLockMode.Locked) return false;
         if (pauseLookWhilePlacing && BuildManager.Instance != null && BuildManager.Instance.IsPlacing) return false;
         return true;
+    }
+
+    /// <summary>Добавляет тряску камеры: 0 — нет, 1 — максимум.</summary>
+    public void AddShake(float amount)
+    {
+        shakeTrauma = Mathf.Clamp01(shakeTrauma + Mathf.Clamp01(amount));
+    }
+
+    private void ApplyShake()
+    {
+        if (shakeTrauma <= 0f) return;
+
+        shakeTrauma = Mathf.Max(0f, shakeTrauma - shakeDecay * Time.unscaledDeltaTime);
+        if (shakeTrauma <= 0f || GameTime.IsPaused) return;
+
+        float strength = shakeTrauma * shakeTrauma;
+        float sampleTime = Time.unscaledTime * 26f;
+
+        float offsetX = (Mathf.PerlinNoise(sampleTime, 0.37f) - 0.5f) * 2f;
+        float offsetY = (Mathf.PerlinNoise(0.71f, sampleTime) - 0.5f) * 2f;
+
+        transform.position += transform.right * (offsetX * shakeMaxOffset * strength);
+        transform.position += transform.up * (offsetY * shakeMaxOffset * strength);
+
+        transform.rotation *= Quaternion.Euler(
+            offsetY * shakeMaxAngle * strength,
+            offsetX * shakeMaxAngle * strength,
+            offsetX * shakeMaxAngle * 0.5f * strength);
     }
 
     private Vector3 GetPivot()

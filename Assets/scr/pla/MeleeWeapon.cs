@@ -21,6 +21,7 @@ public class MeleeWeapon : MonoBehaviour
     {
         isWeaponActive = true;
         hitEnemiesThisAttack.Clear();
+        GameAudio.PlaySwing();
 
         // Надёжный удар по площади: срабатывает даже если триггер-коллайдер пропустил контакт.
         // Повторного урона нет — TryDamageEnemiesInRadius и OnTriggerEnter используют один список.
@@ -49,9 +50,24 @@ public class MeleeWeapon : MonoBehaviour
 
             if (hitEnemiesThisAttack.Contains(enemy)) continue;
 
-            enemy.TakeDamage(damage);
-            hitEnemiesThisAttack.Add(enemy);
+            DealDamage(enemy);
         }
+    }
+
+    private void DealDamage(EnemyHealth enemy)
+    {
+        bool firstHit = hitEnemiesThisAttack.Count == 0;
+
+        enemy.TakeDamage(damage);
+        hitEnemiesThisAttack.Add(enemy);
+
+        if (!firstHit) return;
+
+        // Ощутимый «вес» удара: короткий хит-стоп и лёгкая тряска камеры.
+        GameTime.HitStop(0.045f, 0.08f);
+
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(0.08f);
     }
 
     private bool IsInsideArc(Vector3 toEnemy)
@@ -80,7 +96,6 @@ public class MeleeWeapon : MonoBehaviour
         Vector3 toEnemy = enemy.transform.position - transform.position;
         if (toEnemy.magnitude > hitRadius || !IsInsideArc(toEnemy)) return;
 
-        enemy.TakeDamage(damage);
-        hitEnemiesThisAttack.Add(enemy);
+        DealDamage(enemy);
     }
 }

@@ -47,6 +47,8 @@ public class CrossbowTurret : MonoBehaviour
 
     private void Update()
     {
+        if (GameTime.IsPaused) return;
+
         AcquireTarget();
 
         if (target == null || head == null) return;
@@ -128,7 +130,9 @@ public class CrossbowTurret : MonoBehaviour
         Bolt bolt = boltObject.GetComponent<Bolt>();
         if (bolt == null) bolt = boltObject.AddComponent<Bolt>();
 
-        bolt.Init(damage, boltSpeed);
+        bolt.Init(damage * Mathf.Max(0.1f, UpgradeSystem.TurretDamageMultiplier), boltSpeed);
+
+        GameAudio.PlayTurretShot();
     }
 
     private static Transform FindChild(Transform parent, string childName)

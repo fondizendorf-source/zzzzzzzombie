@@ -31,6 +31,7 @@ public class WeaponHUD : MonoBehaviour
     private int lastIndex = int.MinValue;
     private bool lastLocked;
     private int builtWeaponCount = -1;
+    private int lastUpgrades = -1;
 
     private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.72f);
     private static readonly Color SelectedColor = new Color(0.16f, 0.48f, 0.24f, 0.95f);
@@ -79,10 +80,11 @@ public class WeaponHUD : MonoBehaviour
 
         bool locked = !weaponSystem.CanSelectWeapon;
 
-        if (locked != lastLocked || weaponSystem.CurrentIndex != lastIndex)
+        if (locked != lastLocked || weaponSystem.CurrentIndex != lastIndex || UpgradeSystem.TotalUpgrades != lastUpgrades)
         {
             lastLocked = locked;
             lastIndex = weaponSystem.CurrentIndex;
+            lastUpgrades = UpgradeSystem.TotalUpgrades;
             RefreshRows(locked);
         }
     }
@@ -196,12 +198,27 @@ public class WeaponHUD : MonoBehaviour
     {
         if (weaponSystem == null) return;
 
-        titleText.text = locked ? "ОРУЖИЕ — ВЫБОР ЗАКРЫТ" : "ОРУЖИЕ — ВЫБЕРИ ДО БОЯ";
-        titleText.color = locked ? new Color(1f, 0.55f, 0.55f) : Color.white;
+        bool milestone = weaponSystem.IsMilestoneSwap && !GameTime.IsPaused;
+        bool beforeFirstWave = WaveManager.Instance == null || WaveManager.Instance.CurrentWave <= 0;
 
-        hintText.text = locked
-            ? "Выбор заблокирован до конца боя"
-            : "F1–F4 — выбор до первой волны";
+        if (milestone)
+        {
+            titleText.text = "ОРУЖИЕ — СМЕНА ДОСТУПНА";
+            titleText.color = new Color(0.55f, 0.85f, 1f);
+            hintText.text = "F1–F4 — сменить до следующей волны";
+        }
+        else if (beforeFirstWave && !locked)
+        {
+            titleText.text = "ОРУЖИЕ — ВЫБЕРИ ДО БОЯ";
+            titleText.color = Color.white;
+            hintText.text = "F1–F4 — выбор до первой волны";
+        }
+        else
+        {
+            titleText.text = "ОРУЖИЕ — ВЫБОР ЗАКРЫТ";
+            titleText.color = new Color(1f, 0.55f, 0.55f);
+            hintText.text = "Следующая смена — после 10-й волны";
+        }
 
         int count = Mathf.Min(rowTexts.Count, weaponSystem.Weapons.Length);
 
@@ -221,7 +238,7 @@ public class WeaponHUD : MonoBehaviour
                 : new Color(1f, 1f, 1f, locked ? 0.45f : 0.82f);
 
             rowTexts[i].text = $"[F{i + 1}] {definition.displayName}   " +
-                               $"урон {definition.damage:0}   радиус {definition.hitRadius:0.0} м";
+                               $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м";
         }
     }
 

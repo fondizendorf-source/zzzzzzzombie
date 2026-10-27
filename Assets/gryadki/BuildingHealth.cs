@@ -38,6 +38,12 @@ public class BuildingHealth : MonoBehaviour
     /// <summary>Здание уже разрушено — зомби больше не должны его выбирать целью.</summary>
     public bool IsDestroyed => isDestroyed;
 
+    /// <summary>Текущая прочность постройки.</summary>
+    public float CurrentHealth => currentHealth;
+
+    /// <summary>Максимальная прочность с учётом улучшений.</summary>
+    public float MaxHealth => maxHealth * Mathf.Max(1f, UpgradeSystem.BuildingHealthMultiplier);
+
     private void Awake()
     {
         SetupNavMeshObstacle();
@@ -78,7 +84,7 @@ public class BuildingHealth : MonoBehaviour
 
     private void Start()
     {
-        currentHealth = maxHealth;
+        currentHealth = maxHealth * Mathf.Max(1f, UpgradeSystem.BuildingHealthMultiplier);
         meshFilter = GetComponent<MeshFilter>();
         buildingRenderer = GetComponent<Renderer>();
 
@@ -119,18 +125,44 @@ public class BuildingHealth : MonoBehaviour
         if (hpSlider != null) hpSlider.value = currentHealth;
         if (hitParticles != null) hitParticles.Play();
 
+        GameAudio.PlayBuildingHit();
+
         if (buildingRenderer != null)
         {
-            float healthPercentage = currentHealth / maxHealth;
+            float healthPercentage = Mathf.Clamp01(currentHealth / Mathf.Max(1f, maxHealth * UpgradeSystem.BuildingHealthMultiplier));
             buildingRenderer.material.color = Color.Lerp(Color.black, originalColor, healthPercentage);
         }
 
-        if (currentHealth <= maxHealth * 0.5f && brokenMesh != null && meshFilter != null)
+        if (currentHealth <= maxHealth * UpgradeSystem.BuildingHealthMultiplier * 0.5f && brokenMesh != null && meshFilter != null)
         {
             meshFilter.mesh = brokenMesh;
         }
 
         if (currentHealth <= 0) Die();
+    }
+
+    /// <summary>
+    /// После улучшения «крепкие стены» здание получает новый максимум и полный ремонт.
+    /// </summary>
+    public void ApplyUpgradeHealth()
+    {
+        if (isDestroyed) return;
+
+        float newMax = maxHealth * Mathf.Max(1f, UpgradeSystem.BuildingHealthMultiplier);
+        currentHealth = newMax;
+
+        if (hpSlider != null)
+        {
+            hpSlider.maxValue = newMax;
+            hpSlider.value = newMax;
+        }
+
+        if (canvasObject != null) canvasObject.SetActive(false);
+
+        if (buildingRenderer != null)
+        {
+            buildingRenderer.material.color = originalColor;
+        }
     }
 
     private void Die()
@@ -151,6 +183,11 @@ public class BuildingHealth : MonoBehaviour
         // Здание просто исчезает — этого достаточно, зомби идут к следующей цели.
 
         Debug.Log($"[Постройка] {gameObject.name} разрушена");
+
+        GameAudio.PlayBuildingBreak();
+
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(0.3f);
 
         Destroy(gameObject);
     }
@@ -206,7 +243,7 @@ public class BuildingHealth : MonoBehaviour
 
         hpSlider.fillRect = fillRect;
         hpSlider.targetGraphic = fillImage;
-        hpSlider.maxValue = maxHealth;
-        hpSlider.value = maxHealth;
+        hpSlider.maxValue = Mathf.Max(1f, maxHealth * Mathf.Max(1f, UpgradeSystem.BuildingHealthMultiplier));
+        hpSlider.value = hpSlider.maxValue;
     }
 }

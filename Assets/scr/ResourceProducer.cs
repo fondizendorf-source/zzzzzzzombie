@@ -40,7 +40,8 @@ public class ResourceProducer : MonoBehaviour
         }
 
         // Передаем накопленный ресурс в общий кошелек
-        EconomyManager.Instance.AddResource(resourceName, productionAmount);
-        Debug.Log($"[Производство] {gameObject.name} произвел {productionAmount} ед. {resourceName}");
+        int amount = Mathf.Max(1, Mathf.RoundToInt(productionAmount * Mathf.Max(0.1f, UpgradeSystem.IncomeMultiplier)));
+        EconomyManager.Instance.AddResource(resourceName, amount);
+        Debug.Log($"[Производство] {gameObject.name} произвел {amount} ед. {resourceName}");
     }
 }

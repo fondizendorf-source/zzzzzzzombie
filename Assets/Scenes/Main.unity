@@ -986,6 +986,9 @@ MonoBehaviour:
   spawnRadiusMax: 26
   healthPerWave: 0.18
   damagePerWave: 0.12
+  speedPerWave: 0.004
+  maxSpeedMultiplier: 1.35
+  weaponSwapBonusTime: 12
   bossEveryNWaves: 5
   bossHealthMultiplier: 5
   bossDamageMultiplier: 2.2

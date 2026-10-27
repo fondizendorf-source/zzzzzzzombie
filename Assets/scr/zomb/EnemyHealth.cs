@@ -87,7 +87,7 @@ public class EnemyHealth : MonoBehaviour
     /// <summary>
     /// Настройка зомби для конкретной волны. Вызывается сразу после Instantiate.
     /// </summary>
-    public void Configure(float health, float damage, float scale, bool boss)
+    public void Configure(float health, float damage, float scale, bool boss, float speedMultiplier = 1f)
     {
         configured = true;
         IsBoss = boss;
@@ -116,6 +116,10 @@ public class EnemyHealth : MonoBehaviour
             // baseOffset уже масштабируется вместе с Transform, поэтому умножать его ещё раз нельзя:
             // иначе мини-босс поднимается над землёй примерно на метр.
             if (boss) navAgent.speed *= 0.85f;
+            navAgent.speed *= Mathf.Max(0.5f, speedMultiplier);
+
+            // Разные приоритеты обхода не дают толпе слипаться в одну линию.
+            navAgent.avoidancePriority = boss ? 20 : UnityEngine.Random.Range(30, 71);
         }
 
         if (boss)
@@ -157,6 +161,7 @@ public class EnemyHealth : MonoBehaviour
         if (IsDead || isDying) return;
 
         currentHealth -= damage;
+        GameAudio.PlayHit();
 
         if (currentHealth <= 0f)
         {
@@ -181,6 +186,10 @@ public class EnemyHealth : MonoBehaviour
 
         Debug.Log($"[Zombie] {gameObject.name} уничтожен!");
 
+        GameAudio.PlayZombieDeath();
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(IsBoss ? 0.4f : 0.12f);
+
         if (WaveManager.Instance != null)
         {
             WaveManager.Instance.OnZombieKilled(this);
@@ -190,6 +199,7 @@ public class EnemyHealth : MonoBehaviour
         {
             int randomGold = Random.Range(minGoldReward, maxGoldReward + 1);
             if (IsBoss) randomGold *= 8;
+            randomGold = Mathf.Max(1, Mathf.RoundToInt(randomGold * UpgradeSystem.GoldMultiplier));
 
             EconomyManager.Instance.AddResource("gold", randomGold);
         }

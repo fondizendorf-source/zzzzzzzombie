@@ -138,6 +138,8 @@ public class BuildManager : MonoBehaviour
 
     private void Update()
     {
+        if (GameTime.IsPaused) return;
+
         HandleHotkeys();
 
         if (!isPlacing) return;
@@ -370,6 +372,7 @@ public class BuildManager : MonoBehaviour
         });
 
         Debug.Log($"[BuildManager] Построено: {GetDisplayName(currentType)} за {GetCostText(currentType)}");
+        GameAudio.PlayBuild();
         BuildingPlaced?.Invoke(newBuilding);
 
         // Остаёмся в режиме расстановки: удобно строить линию баррикад

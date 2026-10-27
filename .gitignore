@@ -39,3 +39,6 @@ crashlytics-build.properties
 
 # Local backups
 _backup/
+
+# Generated solution files
+*.slnx
