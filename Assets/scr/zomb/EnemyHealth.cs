@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using System.Collections.Generic;
 using UnityEngine.AI;
@@ -43,6 +44,22 @@ public class EnemyHealth : MonoBehaviour
     public bool IsDead => currentHealth <= 0f;
     public bool IsBoss { get; private set; }
     public float MaxHealth => maxHealth;
+    public float CurrentHealth => currentHealth;
+    public float Health01 => maxHealth > 0f ? Mathf.Clamp01(currentHealth / maxHealth) : 0f;
+
+    /// <summary>Последний тип полученного урона (для HUD, эффектов и тестов).</summary>
+    public DamageType LastDamageType { get; private set; }
+
+    /// <summary>Длительность последнего стана — тупое оружие оглушает заметно сильнее.</summary>
+    public float LastStunDuration { get; private set; }
+
+    /// <summary>Событие смерти любого зомби: используется метательными ножами для пополнения.</summary>
+    public static event System.Action<EnemyHealth> AnyZombieKilled;
+
+    private Coroutine bleedRoutine;
+
+    /// <summary>Точка прицеливания/попадания — грудь зомби с учётом масштаба босса.</summary>
+    public Vector3 AimPoint => transform.position + Vector3.up * (1.0f * Mathf.Max(1f, transform.localScale.y));
 
     private void Awake()
     {
@@ -158,10 +175,43 @@ public class EnemyHealth : MonoBehaviour
 
     public void TakeDamage(float damage)
     {
+        TakeDamage(damage, DamageType.Slashing);
+    }
+
+    public void TakeDamage(float damage, DamageType type)
+    {
+        TakeDamage(DamageInfo.Direct(damage, type, AimPoint, Vector3.zero));
+    }
+
+    /// <summary>
+    /// Основная точка входа для всех атак. Тип урона меняет не только цифру,
+    /// но и поведение: режущий вешает кровотечение, колющий бьёт боссов сильнее,
+    /// тупой даёт увеличенный стан и более сочный хит-стоп.
+    /// </summary>
+    public void TakeDamage(DamageInfo info)
+    {
         if (IsDead || isDying) return;
 
-        currentHealth -= damage;
-        GameAudio.PlayHit();
+        float amount = Mathf.Max(0f, info.amount);
+        if (amount <= 0f) return;
+
+        if (info.type == DamageType.Piercing && IsBoss)
+        {
+            amount *= 1.25f;
+        }
+
+        if (!info.isDot)
+        {
+            LastDamageType = info.type;
+        }
+
+        currentHealth -= amount;
+        if (!info.isDot) GameAudio.PlayHit();
+
+        Vector3 hitPoint = info.point.sqrMagnitude > 0.001f ? info.point : AimPoint;
+        Vector3 hitDirection = info.direction.sqrMagnitude > 0.001f ? info.direction : Vector3.up;
+
+        CombatFeedback.Hit(hitPoint, hitDirection, info.type, amount, info.isDot);
 
         if (currentHealth <= 0f)
         {
@@ -170,8 +220,29 @@ public class EnemyHealth : MonoBehaviour
             return;
         }
 
-        // Стан и анимация получения урона
-        if (zombieAI != null) zombieAI.Stun(stunDuration);
+        float stun = stunDuration;
+        if (info.type == DamageType.Blunt)
+        {
+            stun *= 2.2f;
+        }
+        else if (info.type == DamageType.Slashing)
+        {
+            stun *= 0.85f;
+        }
+
+        LastStunDuration = info.isDot ? 0f : stun;
+
+        if (!info.isDot && zombieAI != null)
+        {
+            zombieAI.Stun(stun);
+        }
+
+        // Кровотечение от режущего оружия: 30% урона шестью тиками за 3 секунды.
+        // Повторное попадание обновляет кровотечение, а не складывает его бесконечно.
+        if (info.type == DamageType.Slashing && !info.isDot)
+        {
+            StartBleed(amount * 0.30f, 6, 3f);
+        }
 
         if (animator != null && hasHitParam)
         {
@@ -179,10 +250,49 @@ public class EnemyHealth : MonoBehaviour
         }
     }
 
+    private void StartBleed(float totalDamage, int ticks, float duration)
+    {
+        if (totalDamage <= 0.5f || ticks <= 0) return;
+
+        if (bleedRoutine != null)
+        {
+            StopCoroutine(bleedRoutine);
+        }
+
+        bleedRoutine = StartCoroutine(BleedRoutine(totalDamage / ticks, ticks, duration / ticks));
+    }
+
+    private IEnumerator BleedRoutine(float damagePerTick, int ticks, float interval)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            yield return new WaitForSeconds(interval);
+
+            if (IsDead || isDying) yield break;
+
+            TakeDamage(new DamageInfo
+            {
+                amount = damagePerTick,
+                type = DamageType.Slashing,
+                point = AimPoint,
+                direction = Vector3.up,
+                isDot = true
+            });
+        }
+
+        bleedRoutine = null;
+    }
+
     private void Die()
     {
         if (isDying) return;
         isDying = true;
+
+        if (bleedRoutine != null)
+        {
+            StopCoroutine(bleedRoutine);
+            bleedRoutine = null;
+        }
 
         Debug.Log($"[Zombie] {gameObject.name} уничтожен!");
 
@@ -194,6 +304,8 @@ public class EnemyHealth : MonoBehaviour
         {
             WaveManager.Instance.OnZombieKilled(this);
         }
+
+        AnyZombieKilled?.Invoke(this);
 
         if (EconomyManager.Instance != null)
         {

@@ -91,7 +91,10 @@ public class PlayerController : MonoBehaviour
                     ? weaponSystem.AttackStyle
                     : PlayerAnimation.AttackStyle.OneHanded;
 
-                playerAnimation.TriggerAttack(style);
+                playerAnimation.TriggerAttack(
+                    style,
+                    weaponSystem != null && weaponSystem.CurrentSpinAttack,
+                    weaponSystem != null ? weaponSystem.CurrentSpinDuration : 0.65f);
             }
             else if (animator != null)
             {

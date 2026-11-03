@@ -107,7 +107,7 @@ public class WeaponHUD : MonoBehaviour
         panel.anchorMin = new Vector2(1f, 1f);
         panel.anchorMax = new Vector2(1f, 1f);
         panel.pivot = new Vector2(1f, 1f);
-        panel.sizeDelta = new Vector2(430f, 250f);
+        panel.sizeDelta = new Vector2(560f, 250f);
         panel.anchoredPosition = new Vector2(-20f, -20f);
 
         panelBackground = panel.gameObject.AddComponent<Image>();
@@ -181,9 +181,10 @@ public class WeaponHUD : MonoBehaviour
 
             Text label = labelRect.gameObject.AddComponent<Text>();
             label.font = uiFont;
-            label.fontSize = 17;
+            label.fontSize = 15;
             label.alignment = TextAnchor.MiddleLeft;
             label.color = new Color(0.95f, 0.97f, 1f);
+            label.supportRichText = true;
             label.horizontalOverflow = HorizontalWrapMode.Overflow;
             label.verticalOverflow = VerticalWrapMode.Overflow;
             label.text = string.Empty;
@@ -238,7 +239,10 @@ public class WeaponHUD : MonoBehaviour
                 : new Color(1f, 1f, 1f, locked ? 0.45f : 0.82f);
 
             rowTexts[i].text = $"[F{i + 1}] {definition.displayName}   " +
-                               $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м";
+                               $"<color={DamageTypeInfo.ColorHex(definition.damageType)}>{DamageTypeInfo.Name(definition.damageType)}</color>   " +
+                               $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м   " +
+                               $"{weaponSystem.GetTargetsText(i)}" +
+                               (definition.spinAttack ? "   <color=#FFC85A>вихрь</color>" : string.Empty);
         }
     }
 

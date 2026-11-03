@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 /// <summary>
@@ -21,6 +22,8 @@ public class PlayerAnimation : MonoBehaviour
     private static readonly int AttackLeftHash = Animator.StringToHash("AttackLeft");
     private static readonly int AttackHeavyHash = Animator.StringToHash("AttackHeavy");
     private static readonly int AttackPolearmHash = Animator.StringToHash("AttackPolearm");
+    private static readonly int AttackUALHash = Animator.StringToHash("AttackUAL");
+    private static readonly int AttackSpinHash = Animator.StringToHash("AttackSpin");
     private static readonly int DeathHash = Animator.StringToHash("Death");
 
     private bool hasSpeed;
@@ -29,9 +32,17 @@ public class PlayerAnimation : MonoBehaviour
     private bool hasAttackLeft;
     private bool hasAttackHeavy;
     private bool hasAttackPolearm;
+    private bool hasAttackUAL;
+    private bool hasAttackSpin;
     private bool hasDeath;
 
     private bool leftNext = true;
+    private int attackCounter;
+    private Coroutine spinRoutine;
+    private Quaternion spinBase;
+
+    /// <summary>Идёт ли сейчас процедурный пируэт (нужно зоне удара для кругового попадания).</summary>
+    public bool IsSpinning { get; private set; }
 
     private void Awake()
     {
@@ -47,6 +58,7 @@ public class PlayerAnimation : MonoBehaviour
 
         hasSpeed = hasRunning = hasAttack = hasAttackLeft = false;
         hasAttackHeavy = hasAttackPolearm = hasDeath = false;
+        hasAttackUAL = hasAttackSpin = false;
 
         if (animator == null || animator.runtimeAnimatorController == null) return;
 
@@ -59,6 +71,8 @@ public class PlayerAnimation : MonoBehaviour
             else if (parameters[i].nameHash == AttackLeftHash) hasAttackLeft = true;
             else if (parameters[i].nameHash == AttackHeavyHash) hasAttackHeavy = true;
             else if (parameters[i].nameHash == AttackPolearmHash) hasAttackPolearm = true;
+            else if (parameters[i].nameHash == AttackUALHash) hasAttackUAL = true;
+            else if (parameters[i].nameHash == AttackSpinHash) hasAttackSpin = true;
             else if (parameters[i].nameHash == DeathHash) hasDeath = true;
         }
     }
@@ -74,11 +88,26 @@ public class PlayerAnimation : MonoBehaviour
 
     /// <summary>
     /// Запускает удар, соответствующий текущему оружию. Для меча попеременно
-    /// выбираются две разные широкие анимации — слева и справа.
+    /// выбираются широкие анимации слева/справа, а каждый третий удар — новый
+    /// замах из CC0-библиотеки с более широкой амплитудой.
+    /// spin=true запускает круговой удар: процедурный пируэт всего тела
+    /// и отдельную анимацию AttackSpin (молот).
     /// </summary>
-    public void TriggerAttack(AttackStyle style = AttackStyle.OneHanded)
+    public void TriggerAttack(AttackStyle style = AttackStyle.OneHanded, bool spin = false,
+        float spinDuration = 0.65f)
     {
         if (animator == null) return;
+
+        if (spin)
+        {
+            StartSpin(spinDuration);
+
+            if (hasAttackSpin)
+            {
+                animator.SetTrigger(AttackSpinHash);
+                return;
+            }
+        }
 
         switch (style)
         {
@@ -99,6 +128,16 @@ public class PlayerAnimation : MonoBehaviour
                 break;
 
             default:
+                attackCounter++;
+
+                // Новый «сочный» замах из Quaternius UAL вклинивается в связку
+                // из двух обычных ударов — так бой не выглядит однообразным.
+                if (hasAttackUAL && attackCounter % 3 == 0)
+                {
+                    animator.SetTrigger(AttackUALHash);
+                    return;
+                }
+
                 if (hasAttackLeft && hasAttack)
                 {
                     leftNext = !leftNext;
@@ -117,8 +156,69 @@ public class PlayerAnimation : MonoBehaviour
         if (hasAttack) animator.SetTrigger(AttackHash);
     }
 
+    /// <summary>
+    /// Процедурный пируэт: модель делает полный оборот вокруг вертикальной оси.
+    /// Нужен молоту, у которого удар круговой — клинок должен реально пройти
+    /// через все цели вокруг игрока, а не только по сектору.
+    /// </summary>
+    public void StartSpin(float duration = 0.65f)
+    {
+        if (animator == null) return;
+
+        if (spinRoutine != null)
+        {
+            StopCoroutine(spinRoutine);
+            spinRoutine = null;
+        }
+
+        spinRoutine = StartCoroutine(SpinRoutine(Mathf.Max(0.2f, duration)));
+    }
+
+    public void StopSpin()
+    {
+        if (spinRoutine != null)
+        {
+            StopCoroutine(spinRoutine);
+            spinRoutine = null;
+        }
+
+        if (animator != null && IsSpinning)
+        {
+            animator.transform.localRotation = spinBase;
+        }
+
+        IsSpinning = false;
+    }
+
+    private IEnumerator SpinRoutine(float duration)
+    {
+        Transform model = animator.transform;
+        spinBase = model.localRotation;
+        IsSpinning = true;
+
+        float elapsed = 0f;
+
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+
+            float t = Mathf.Clamp01(elapsed / duration);
+            // Плавный разгон и торможение, без рывка в начале и конце.
+            float eased = t * t * (3f - 2f * t);
+            model.localRotation = spinBase * Quaternion.Euler(0f, 360f * eased, 0f);
+
+            yield return null;
+        }
+
+        model.localRotation = spinBase;
+        IsSpinning = false;
+        spinRoutine = null;
+    }
+
     public void TriggerDeath()
     {
+        StopSpin();
+
         if (animator != null && hasDeath) animator.SetTrigger(DeathHash);
     }
 
@@ -126,8 +226,14 @@ public class PlayerAnimation : MonoBehaviour
     {
         if (animator == null) return;
 
+        StopSpin();
         animator.Rebind();
         animator.Update(0f);
         SetMovement(0f, false);
+    }
+
+    private void OnDisable()
+    {
+        StopSpin();
     }
 }

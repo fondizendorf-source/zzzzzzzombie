@@ -20,6 +20,15 @@ public class WeaponSystem : MonoBehaviour
         [Range(30f, 360f)] public float attackArc = 160f;
         public PlayerAnimation.AttackStyle attackStyle = PlayerAnimation.AttackStyle.OneHanded;
 
+        [Header("Тип и количество целей")]
+        public DamageType damageType = DamageType.Slashing;
+        [Tooltip("Сколько зомби задевает один удар. 0 — без ограничения")]
+        public int maxTargets = 3;
+        [Tooltip("Круговой удар с пируэтом (для молота)")]
+        public bool spinAttack = false;
+        [Tooltip("Длительность процедурного пируэта, сек")]
+        public float spinDuration = 0.65f;
+
         [Header("Положение в руке")]
         public Vector3 gripLocalPosition = new Vector3(0f, 0.08f, 0f);
         public Vector3 gripLocalEuler = new Vector3(0f, 0f, 90f);
@@ -61,6 +70,13 @@ public class WeaponSystem : MonoBehaviour
         (CurrentWeapon != null ? Mathf.Max(0.1f, CurrentWeapon.attackCooldown) : 0.55f) /
         Mathf.Max(0.1f, UpgradeSystem.AttackSpeedMultiplier);
 
+    public bool CurrentSpinAttack => CurrentWeapon != null && CurrentWeapon.spinAttack;
+
+    public float CurrentSpinDuration => CurrentWeapon != null ? Mathf.Max(0.2f, CurrentWeapon.spinDuration) : 0.65f;
+
+    public DamageType CurrentDamageType =>
+        CurrentWeapon != null ? CurrentWeapon.damageType : DamageType.Slashing;
+
     /// <summary>
     /// Оружие можно менять до первой волны и в перерыве после каждой 10-й волны.
     /// </summary>
@@ -92,6 +108,18 @@ public class WeaponSystem : MonoBehaviour
     {
         if (weapons == null || index < 0 || index >= weapons.Length || weapons[index] == null) return 0f;
         return weapons[index].hitRadius * UpgradeSystem.HitRadiusMultiplier;
+    }
+
+    /// <summary>Максимум целей оружия с учётом возможных будущих улучшений.</summary>
+    public int GetEffectiveMaxTargets(int index)
+    {
+        if (weapons == null || index < 0 || index >= weapons.Length || weapons[index] == null) return 0;
+        return weapons[index].maxTargets;
+    }
+
+    public string GetTargetsText(int index)
+    {
+        return DamageTypeInfo.TargetsText(GetEffectiveMaxTargets(index));
     }
 
     private void Awake()
@@ -205,6 +233,9 @@ public class WeaponSystem : MonoBehaviour
             meleeWeapon.damage = definition.damage * UpgradeSystem.DamageMultiplier;
             meleeWeapon.hitRadius = definition.hitRadius * UpgradeSystem.HitRadiusMultiplier;
             meleeWeapon.attackArc = definition.attackArc;
+            meleeWeapon.damageType = definition.damageType;
+            meleeWeapon.maxTargets = definition.maxTargets;
+            meleeWeapon.spinAttack = definition.spinAttack;
 
             BoxCollider box = meleeWeapon.GetComponent<BoxCollider>();
             if (box != null)
@@ -213,6 +244,8 @@ public class WeaponSystem : MonoBehaviour
                 box.center = Vector3.zero;
                 box.size = new Vector3(0.7f, 1.87f, 0.7f);
             }
+
+            meleeWeapon.RefreshTrail();
         }
 
         WeaponChanged?.Invoke(index);
