@@ -28,6 +28,28 @@ public class WeaponSystem : MonoBehaviour
         public bool spinAttack = false;
         [Tooltip("Длительность процедурного пируэта, сек")]
         public float spinDuration = 0.65f;
+        [Tooltip("Крутить 360° только на завершающем ударе комбо")]
+        public bool spinOnFinisher = false;
+
+        [Header("Пробитие и комбо")]
+        [Tooltip("0 — броня работает полностью, 1 — оружие игнорирует броню")]
+        [Range(0f, 1f)] public float armorPierce = 0f;
+        [Tooltip("0 — щит держит удар, 1 — оружие полностью пробивает щит")]
+        [Range(0f, 1f)] public float shieldPierce = 0f;
+        [Tooltip("Сколько секунд после начала удара можно продолжить комбо")]
+        public float comboResetWindow = 1.6f;
+        [Tooltip("Бонус урона завершающего удара комбо")]
+        public float finisherDamageMultiplier = 1.35f;
+        [Tooltip("Три удара комбо. Пустые шаги заменяются значениями по умолчанию")]
+        public WeaponComboStep[] combo = new WeaponComboStep[3];
+
+        [Header("Роль в будущей команде")]
+        public string roleName = "";
+        [TextArea(2, 3)] public string roleDescription = "";
+
+        [Header("Анимация")]
+        [Tooltip("Override-контроллер с клипами Combo1/2/3 под это оружие")]
+        public RuntimeAnimatorController animatorOverride;
 
         [Header("Положение в руке")]
         public Vector3 gripLocalPosition = new Vector3(0f, 0.08f, 0f);
@@ -49,6 +71,8 @@ public class WeaponSystem : MonoBehaviour
     private int currentIndex;
     private GameObject currentModel;
     private Animator animator;
+    private PlayerAnimation playerAnimation;
+    private RuntimeAnimatorController baseAnimatorController;
 
     private static int savedIndex = -1;
 
@@ -73,6 +97,71 @@ public class WeaponSystem : MonoBehaviour
     public bool CurrentSpinAttack => CurrentWeapon != null && CurrentWeapon.spinAttack;
 
     public float CurrentSpinDuration => CurrentWeapon != null ? Mathf.Max(0.2f, CurrentWeapon.spinDuration) : 0.65f;
+
+    /// <summary>Количество шагов комбо у текущего оружия (не больше трёх).</summary>
+    public int ComboLength
+    {
+        get
+        {
+            WeaponDefinition definition = CurrentWeapon;
+            if (definition == null || definition.combo == null) return 3;
+            return Mathf.Clamp(definition.combo.Length, 1, 3);
+        }
+    }
+
+    /// <summary>Окно, в котором следующий клик продолжает комбо.</summary>
+    public float ComboResetWindow =>
+        CurrentWeapon != null ? Mathf.Max(0.2f, CurrentWeapon.comboResetWindow) : 1.6f;
+
+    public float CurrentArmorPierce => CurrentWeapon != null ? Mathf.Clamp01(CurrentWeapon.armorPierce) : 0f;
+
+    public float CurrentShieldPierce => CurrentWeapon != null ? Mathf.Clamp01(CurrentWeapon.shieldPierce) : 0f;
+
+    public float CurrentFinisherDamageMultiplier =>
+        CurrentWeapon != null ? Mathf.Max(1f, CurrentWeapon.finisherDamageMultiplier) : 1f;
+
+    public bool IsFinisherStep(int stepIndex)
+    {
+        return stepIndex >= ComboLength - 1;
+    }
+
+    /// <summary>
+    /// Шаг комбо с безопасным значением по умолчанию: даже если данные
+    /// не настроены, оружие остаётся играбельным.
+    /// </summary>
+    public WeaponComboStep GetComboStep(int stepIndex)
+    {
+        int safeIndex = Mathf.Clamp(stepIndex, 0, ComboLength - 1);
+        WeaponDefinition definition = CurrentWeapon;
+
+        if (definition != null && definition.combo != null &&
+            safeIndex < definition.combo.Length && definition.combo[safeIndex] != null)
+        {
+            return definition.combo[safeIndex];
+        }
+
+        return new WeaponComboStep
+        {
+            animationTrigger = "Combo" + (safeIndex + 1),
+            description = "удар " + (safeIndex + 1)
+        };
+    }
+
+    /// <summary>Круговой удар молота включается только на завершающем шаге.</summary>
+    public bool ShouldSpin(int stepIndex)
+    {
+        WeaponDefinition definition = CurrentWeapon;
+        if (definition == null || !definition.spinAttack) return false;
+        if (!definition.spinOnFinisher) return true;
+        return IsFinisherStep(stepIndex);
+    }
+
+    /// <summary>Кулдаун конкретного шага комбо с учётом улучшений.</summary>
+    public float GetStepCooldown(int stepIndex)
+    {
+        WeaponComboStep step = GetComboStep(stepIndex);
+        return CurrentAttackCooldown * Mathf.Max(0.5f, step.cooldownMultiplier);
+    }
 
     public DamageType CurrentDamageType =>
         CurrentWeapon != null ? CurrentWeapon.damageType : DamageType.Slashing;
@@ -125,6 +214,13 @@ public class WeaponSystem : MonoBehaviour
     private void Awake()
     {
         animator = GetComponentInChildren<Animator>(true);
+        playerAnimation = GetComponent<PlayerAnimation>();
+        if (playerAnimation == null) playerAnimation = GetComponentInChildren<PlayerAnimation>(true);
+
+        if (animator != null)
+        {
+            baseAnimatorController = animator.runtimeAnimatorController;
+        }
 
         if (weaponSocket == null && animator != null)
         {
@@ -220,6 +316,22 @@ public class WeaponSystem : MonoBehaviour
 
         currentIndex = index;
         savedIndex = index;
+
+        // У каждого оружия свой набор клипов Combo1/2/3. Override-контроллер
+        // сохраняет общий граф состояний, но подменяет анимации.
+        if (animator != null)
+        {
+            RuntimeAnimatorController targetController = definition.animatorOverride != null
+                ? definition.animatorOverride
+                : baseAnimatorController;
+
+            if (targetController != null && animator.runtimeAnimatorController != targetController)
+            {
+                animator.runtimeAnimatorController = targetController;
+            }
+
+            if (playerAnimation != null) playerAnimation.RefreshAnimator();
+        }
 
         Debug.Log($"[WeaponSystem] Выбрано оружие: {definition.displayName}");
 

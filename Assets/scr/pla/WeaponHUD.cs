@@ -22,6 +22,7 @@ public class WeaponHUD : MonoBehaviour
     private Font uiFont;
     private Text titleText;
     private Text hintText;
+    private Text roleText;
     private Image panelBackground;
 
     private readonly List<Text> rowTexts = new List<Text>();
@@ -107,7 +108,7 @@ public class WeaponHUD : MonoBehaviour
         panel.anchorMin = new Vector2(1f, 1f);
         panel.anchorMax = new Vector2(1f, 1f);
         panel.pivot = new Vector2(1f, 1f);
-        panel.sizeDelta = new Vector2(560f, 250f);
+        panel.sizeDelta = new Vector2(680f, 330f);
         panel.anchoredPosition = new Vector2(-20f, -20f);
 
         panelBackground = panel.gameObject.AddComponent<Image>();
@@ -145,6 +146,23 @@ public class WeaponHUD : MonoBehaviour
         hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
         hintText.verticalOverflow = VerticalWrapMode.Overflow;
         hintText.text = "F1–F4 — выбор до первой волны";
+
+        RectTransform roleRect = CreateRect("Role", panel);
+        roleRect.anchorMin = new Vector2(0f, 1f);
+        roleRect.anchorMax = new Vector2(1f, 1f);
+        roleRect.pivot = new Vector2(0.5f, 1f);
+        roleRect.sizeDelta = new Vector2(-24f, 58f);
+        roleRect.anchoredPosition = new Vector2(0f, -212f);
+
+        roleText = roleRect.gameObject.AddComponent<Text>();
+        roleText.font = uiFont;
+        roleText.fontSize = 14;
+        roleText.alignment = TextAnchor.UpperLeft;
+        roleText.color = new Color(0.85f, 0.9f, 1f);
+        roleText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        roleText.verticalOverflow = VerticalWrapMode.Overflow;
+        roleText.supportRichText = true;
+        roleText.text = string.Empty;
     }
 
     private void RebuildRows()
@@ -238,11 +256,22 @@ public class WeaponHUD : MonoBehaviour
                 ? Color.white
                 : new Color(1f, 1f, 1f, locked ? 0.45f : 0.82f);
 
-            rowTexts[i].text = $"[F{i + 1}] {definition.displayName}   " +
-                               $"<color={DamageTypeInfo.ColorHex(definition.damageType)}>{DamageTypeInfo.Name(definition.damageType)}</color>   " +
+            rowTexts[i].text = $"[F{i + 1}] {definition.displayName}" +
+                               (string.IsNullOrEmpty(definition.roleName) ? string.Empty : " «" + definition.roleName + "»") +
+                               $"   <color={DamageTypeInfo.ColorHex(definition.damageType)}>{DamageTypeInfo.Name(definition.damageType)}</color>   " +
                                $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м   " +
                                $"{weaponSystem.GetTargetsText(i)}" +
                                (definition.spinAttack ? "   <color=#FFC85A>вихрь</color>" : string.Empty);
+        }
+
+        WeaponSystem.WeaponDefinition selectedDefinition = weaponSystem.CurrentWeapon;
+        if (roleText != null)
+        {
+            roleText.text = selectedDefinition != null
+                ? "<b>Роль: " + (string.IsNullOrEmpty(selectedDefinition.roleName)
+                    ? selectedDefinition.displayName
+                    : selectedDefinition.roleName) + "</b>\n" + selectedDefinition.roleDescription
+                : string.Empty;
         }
     }
 

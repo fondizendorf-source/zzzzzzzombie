@@ -40,6 +40,10 @@ public class ZombieAI : MonoBehaviour
     private bool isDead = false;
     private float stunUntil = 0f;
 
+    // Дистанция, которую зомби предпочитает держать (плевун). 0 — обычный ближний бой.
+    private float preferredDistance = 0f;
+    private bool holdPosition = false;
+
     // Кэш параметров аниматора, чтобы не сыпать предупреждениями
     private static readonly int SpeedHash = Animator.StringToHash("Speed");
     private static readonly int AttackHash = Animator.StringToHash("Attack");
@@ -115,6 +119,12 @@ public class ZombieAI : MonoBehaviour
         if (currentTarget == null)
         {
             SetAnimationSpeed(0f);
+            return;
+        }
+
+        if (holdPosition)
+        {
+            HoldPosition();
             return;
         }
 
@@ -480,7 +490,67 @@ public class ZombieAI : MonoBehaviour
 
         currentTarget = player.transform;
         targetCollider = player.GetComponent<Collider>();
-        SetStoppingDistance(1.1f);
+
+        // Плевун не подходит вплотную, а держит удобную дистанцию для плевка.
+        SetStoppingDistance(preferredDistance > 0.1f ? preferredDistance : 1.1f);
+    }
+
+    /// <summary>
+    /// Дистанция, которую зомби старается удерживать от игрока.
+    /// Используется плевуном; 0 возвращает обычное поведение ближнего боя.
+    /// </summary>
+    public void SetPreferredDistance(float distance)
+    {
+        preferredDistance = Mathf.Max(0f, distance);
+
+        if (currentTarget != null && targetCollider != null &&
+            currentTarget.GetComponent<PlayerHealth>() != null)
+        {
+            SetStoppingDistance(preferredDistance > 0.1f ? preferredDistance : 1.1f);
+        }
+    }
+
+    /// <summary>
+    /// Приказывает зомби стоять на месте (плевун на линии огня) или снова идти.
+    /// </summary>
+    public void SetHoldPosition(bool hold)
+    {
+        if (holdPosition == hold) return;
+
+        holdPosition = hold;
+
+        if (hold)
+        {
+            if (agent != null && agent.enabled && agent.isOnNavMesh)
+            {
+                agent.isStopped = true;
+                agent.ResetPath();
+            }
+        }
+        else if (!attackPending && !IsStunned && agent != null && agent.enabled && agent.isOnNavMesh)
+        {
+            agent.isStopped = false;
+        }
+    }
+
+    private void HoldPosition()
+    {
+        if (agent != null && agent.enabled && agent.isOnNavMesh && !agent.isStopped)
+        {
+            agent.isStopped = true;
+            agent.ResetPath();
+        }
+
+        SetAnimationSpeed(0f);
+
+        if (currentTarget == null) return;
+
+        Vector3 direction = currentTarget.position - transform.position;
+        direction.y = 0f;
+        if (direction.sqrMagnitude < 0.0001f) return;
+
+        Quaternion desired = Quaternion.LookRotation(direction.normalized, Vector3.up);
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, desired, 360f * Time.deltaTime);
     }
 
     /// <summary>Держим дистанцию остановки так, чтобы зомби мог дотянуться до цели.</summary>

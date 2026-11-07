@@ -37,18 +37,32 @@ public class EnemyHealth : MonoBehaviour
     [Header("Настройки награды")]
     [SerializeField] private int minGoldReward = 5;
     [SerializeField] private int maxGoldReward = 12;
+    [SerializeField] private float goldMultiplier = 1f;
+
+    [Header("Архетип")]
+    [Tooltip("0 — брони нет, 0.5 — половина урона поглощается. Молот игнорирует половину брони.")]
+    [Range(0f, 0.85f)] [SerializeField] private float damageResistance = 0f;
 
     private static readonly int HitHash = Animator.StringToHash("Hit");
     private bool hasHitParam;
+    private ZombieShield shield;
 
     public bool IsDead => currentHealth <= 0f;
     public bool IsBoss { get; private set; }
     public float MaxHealth => maxHealth;
     public float CurrentHealth => currentHealth;
     public float Health01 => maxHealth > 0f ? Mathf.Clamp01(currentHealth / maxHealth) : 0f;
+    public float DamageResistance => damageResistance;
+    public float GoldMultiplier => goldMultiplier;
 
     /// <summary>Последний тип полученного урона (для HUD, эффектов и тестов).</summary>
     public DamageType LastDamageType { get; private set; }
+
+    /// <summary>Точка последнего попадания — именно сюда CombatFeedback ставит эффекты.</summary>
+    public Vector3 LastDamagePoint { get; private set; }
+
+    /// <summary>Урон последнего попадания после щита и брони.</summary>
+    public float LastAppliedDamage { get; private set; }
 
     /// <summary>Длительность последнего стана — тупое оружие оглушает заметно сильнее.</summary>
     public float LastStunDuration { get; private set; }
@@ -130,6 +144,7 @@ public class EnemyHealth : MonoBehaviour
         {
             navAgent.radius *= scale;
             navAgent.height *= scale;
+            navAgent.baseOffset *= scale;
             // baseOffset уже масштабируется вместе с Transform, поэтому умножать его ещё раз нельзя:
             // иначе мини-босс поднимается над землёй примерно на метр.
             if (boss) navAgent.speed *= 0.85f;
@@ -195,6 +210,10 @@ public class EnemyHealth : MonoBehaviour
         float amount = Mathf.Max(0f, info.amount);
         if (amount <= 0f) return;
 
+        Vector3 hitPoint = info.point.sqrMagnitude > 0.001f ? info.point : AimPoint;
+        Vector3 hitDirection = info.direction.sqrMagnitude > 0.001f ? info.direction : Vector3.up;
+        LastDamagePoint = hitPoint;
+
         if (info.type == DamageType.Piercing && IsBoss)
         {
             amount *= 1.25f;
@@ -203,13 +222,33 @@ public class EnemyHealth : MonoBehaviour
         if (!info.isDot)
         {
             LastDamageType = info.type;
+
+            // Щит принимает фронтальный удар до брони. Копьё пробивает его,
+            // молот быстро ломает, меч почти не проходит.
+            if (shield == null) shield = GetComponent<ZombieShield>();
+            if (shield != null)
+            {
+                amount = shield.Absorb(amount, info);
+            }
+
+            // Броня: молот игнорирует половину сопротивления,
+            // armorPierce оружия (двуручный меч) — ещё часть.
+            float resistance = Mathf.Clamp01(damageResistance);
+            if (info.type == DamageType.Blunt) resistance *= 0.5f;
+            resistance *= 1f - Mathf.Clamp01(info.armorPierce);
+            amount *= 1f - Mathf.Clamp01(resistance);
+        }
+
+        LastAppliedDamage = amount;
+
+        if (amount <= 0.01f)
+        {
+            if (!info.isDot) GameAudio.PlayHit();
+            return;
         }
 
         currentHealth -= amount;
         if (!info.isDot) GameAudio.PlayHit();
-
-        Vector3 hitPoint = info.point.sqrMagnitude > 0.001f ? info.point : AimPoint;
-        Vector3 hitDirection = info.direction.sqrMagnitude > 0.001f ? info.direction : Vector3.up;
 
         CombatFeedback.Hit(hitPoint, hitDirection, info.type, amount, info.isDot);
 
@@ -230,6 +269,10 @@ public class EnemyHealth : MonoBehaviour
             stun *= 0.85f;
         }
 
+        float stagger = info.staggerMultiplier > 0.01f ? info.staggerMultiplier : 1f;
+        stun *= stagger;
+        stun = Mathf.Clamp(stun, 0.05f, 5f);
+
         LastStunDuration = info.isDot ? 0f : stun;
 
         if (!info.isDot && zombieAI != null)
@@ -237,8 +280,8 @@ public class EnemyHealth : MonoBehaviour
             zombieAI.Stun(stun);
         }
 
-        // Кровотечение от режущего оружия: 30% урона шестью тиками за 3 секунды.
-        // Повторное попадание обновляет кровотечение, а не складывает его бесконечно.
+        // Кровотечение от режущего оружия: 30% прошедшего урона шестью тиками
+        // за 3 секунды. Повторное попадание обновляет кровотечение.
         if (info.type == DamageType.Slashing && !info.isDot)
         {
             StartBleed(amount * 0.30f, 6, 3f);
@@ -248,6 +291,18 @@ public class EnemyHealth : MonoBehaviour
         {
             animator.SetTrigger(HitHash);
         }
+    }
+
+    /// <summary>Настройка сопротивления урону для архетипа (броня).</summary>
+    public void SetDamageResistance(float value)
+    {
+        damageResistance = Mathf.Clamp(value, 0f, 0.85f);
+    }
+
+    /// <summary>Множитель награды за убийство архетипа.</summary>
+    public void SetGoldMultiplier(float value)
+    {
+        goldMultiplier = Mathf.Max(0.1f, value);
     }
 
     private void StartBleed(float totalDamage, int ticks, float duration)
@@ -311,10 +366,15 @@ public class EnemyHealth : MonoBehaviour
         {
             int randomGold = Random.Range(minGoldReward, maxGoldReward + 1);
             if (IsBoss) randomGold *= 8;
+            randomGold = Mathf.Max(1, Mathf.RoundToInt(randomGold * goldMultiplier));
             randomGold = Mathf.Max(1, Mathf.RoundToInt(randomGold * UpgradeSystem.GoldMultiplier));
 
             EconomyManager.Instance.AddResource("gold", randomGold);
         }
+
+        // Бомбер взрывается уже после смерти: корутина живёт на отдельном компоненте.
+        ZombieBomber bomber = GetComponent<ZombieBomber>();
+        if (bomber != null) bomber.OnDeath();
 
         if (zombieAI != null) zombieAI.DisableAI();
         if (agent != null) agent.enabled = false;

@@ -177,7 +177,9 @@ public class ThrowingKnifeHUD : MonoBehaviour
         panel.anchorMax = new Vector2(1f, 0f);
         panel.pivot = new Vector2(1f, 0f);
         panel.sizeDelta = new Vector2(330f, 118f);
-        panel.anchoredPosition = new Vector2(-20f, 20f);
+        // Поднимаем панель над нижней строкой построек, иначе счётчик ножей
+        // перекрывает кнопки баррикад и турелей.
+        panel.anchoredPosition = new Vector2(-20f, 138f);
 
         panelBackground = panel.gameObject.AddComponent<Image>();
         panelBackground.color = PanelColor;

@@ -22,6 +22,12 @@ public class WaveManager : MonoBehaviour
     [SerializeField] private GameObject zombiePrefab;
     [SerializeField] private GameObject bossPrefab;
 
+    [Header("Архетипы зомби")]
+    [Tooltip("Включает разных зомби: бегунов, щитоносцев, бронников, плювунов и бомберов")]
+    [SerializeField] private bool useArchetypes = true;
+    [Tooltip("Настройки архетипов. Пустой массив заполняется значениями по умолчанию")]
+    [SerializeField] private ZombieArchetypeConfig[] archetypes = new ZombieArchetypeConfig[0];
+
     [Header("Тайминги")]
     [Tooltip("Задержка перед самой первой волной")]
     [SerializeField] private float firstWaveDelay = 12f;
@@ -100,6 +106,11 @@ public class WaveManager : MonoBehaviour
     {
         if (Instance == null) Instance = this;
         else Destroy(gameObject);
+
+        if (archetypes == null || archetypes.Length == 0)
+        {
+            archetypes = ZombieArchetypeInfo.CreateDefaultConfigs();
+        }
     }
 
     private void OnDestroy()
@@ -220,15 +231,84 @@ public class WaveManager : MonoBehaviour
         EnemyHealth health = instance.GetComponent<EnemyHealth>();
         if (health != null)
         {
+            ZombieArchetypeConfig config = PickArchetype();
+
             float hp = 100f * (1f + healthPerWave * (CurrentWave - 1));
             float dmg = 5f * (1f + damagePerWave * (CurrentWave - 1));
             float speed = Mathf.Min(maxSpeedMultiplier, 1f + speedPerWave * (CurrentWave - 1));
-            health.Configure(hp, dmg, 1f, false, speed);
+            float scale = 1f;
+
+            if (config != null)
+            {
+                hp *= config.healthMultiplier;
+                dmg *= config.damageMultiplier;
+                speed *= config.speedMultiplier;
+                scale = Mathf.Max(0.5f, config.scaleMultiplier);
+            }
+
+            health.Configure(hp, dmg, scale, false, speed);
+            ApplyArchetype(instance, config);
             alive.Add(health);
         }
 
         toSpawn--;
     }
+
+    /// <summary>Применяет внешний вид и специальные компоненты архетипа.</summary>
+    private void ApplyArchetype(GameObject instance, ZombieArchetypeConfig config)
+    {
+        if (instance == null || config == null) return;
+
+        ZombieVariant variant = instance.GetComponent<ZombieVariant>();
+        if (variant == null) variant = instance.AddComponent<ZombieVariant>();
+
+        variant.Apply(config);
+    }
+
+    /// <summary>Взвешенный выбор архетипа, доступного на текущей волне.</summary>
+    private ZombieArchetypeConfig PickArchetype()
+    {
+        if (!useArchetypes || archetypes == null || archetypes.Length == 0) return null;
+
+        float totalWeight = 0f;
+        for (int i = 0; i < archetypes.Length; i++)
+        {
+            ZombieArchetypeConfig config = archetypes[i];
+            if (config == null || config.unlockWave > CurrentWave) continue;
+            totalWeight += Mathf.Max(0f, config.weight);
+        }
+
+        if (totalWeight <= 0.01f) return null;
+
+        float roll = UnityEngine.Random.value * totalWeight;
+        for (int i = 0; i < archetypes.Length; i++)
+        {
+            ZombieArchetypeConfig config = archetypes[i];
+            if (config == null || config.unlockWave > CurrentWave) continue;
+
+            float weight = Mathf.Max(0f, config.weight);
+            if (roll < weight) return config;
+            roll -= weight;
+        }
+
+        return archetypes[archetypes.Length - 1];
+    }
+
+    /// <summary>Конфигурация архетипа по типу — для HUD и автотестов.</summary>
+    public ZombieArchetypeConfig GetArchetypeConfig(ZombieArchetype type)
+    {
+        if (archetypes != null)
+        {
+            foreach (ZombieArchetypeConfig config in archetypes)
+            {
+                if (config != null && config.type == type) return config;
+            }
+        }
+
+        return null;
+    }
+
+    public bool UseArchetypes => useArchetypes;
 
     private void SpawnBoss()
     {
@@ -353,6 +433,32 @@ public class WaveManager : MonoBehaviour
         GameObject instance = Instantiate(zombiePrefab, position, Quaternion.identity);
         EnemyHealth health = instance.GetComponent<EnemyHealth>();
         if (health != null) health.Configure(100f, 5f, 1f, false, 1f);
+        return health;
+    }
+
+    /// <summary>Только для автотестов: спавнит зомби конкретного архетипа.</summary>
+    public EnemyHealth SpawnZombieForTests(ZombieArchetype type)
+    {
+        if (zombiePrefab == null) return null;
+        if (!TryFindSpawnPosition(out Vector3 position)) return null;
+
+        GameObject instance = Instantiate(zombiePrefab, position, Quaternion.identity);
+        EnemyHealth health = instance.GetComponent<EnemyHealth>();
+        if (health == null) return null;
+
+        ZombieArchetypeConfig config = GetArchetypeConfig(type);
+        if (config == null)
+        {
+            config = ZombieArchetypeInfo.CreateDefaultConfigs()[(int)type];
+        }
+
+        float speed = Mathf.Max(0.5f, config.speedMultiplier);
+        float healthValue = 100f * Mathf.Max(0.1f, config.healthMultiplier);
+        float damageValue = 5f * Mathf.Max(0.1f, config.damageMultiplier);
+
+        health.Configure(healthValue, damageValue,
+            Mathf.Max(0.5f, config.scaleMultiplier), false, speed);
+        ApplyArchetype(instance, config);
         return health;
     }
 #endif

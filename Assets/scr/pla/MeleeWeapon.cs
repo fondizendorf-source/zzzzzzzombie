@@ -28,8 +28,38 @@ public class MeleeWeapon : MonoBehaviour
     private PlayerAnimation playerAnimation;
     private WeaponTrailEffect trail;
 
+    // Параметры текущего шага комбо. Сбрасываются в конце окна удара.
+    private float comboDamageMultiplier = 1f;
+    private float comboRadiusMultiplier = 1f;
+    private float comboArcMultiplier = 1f;
+    private float comboStaggerMultiplier = 1f;
+    private float finisherDamageMultiplier = 1f;
+    private float armorPierce;
+    private float shieldPierce;
+    private bool finisherAttack;
+
+    private float activeRadius;
+    private float activeArc;
+
+    private bool attackPrepared;
+    private int preparedStepIndex = -1;
+
+    /// <summary>Индекс последнего шага комбо (0–2), -1 — удар вне комбо.</summary>
+    public int LastComboStepIndex { get; private set; } = -1;
+
+    /// <summary>Был ли последний удар завершающим в комбо.</summary>
+    public bool LastAttackWasFinisher { get; private set; }
+
+    /// <summary>Итоговый радиус последнего удара — для тестов и HUD.</summary>
+    public float LastAttackRadius => activeRadius;
+
+    /// <summary>Итоговая дуга последнего удара — для тестов и HUD.</summary>
+    public float LastAttackArc => activeArc;
+
     /// <summary>Сколько целей задел последний удар. Не очищается до следующей атаки.</summary>
     public int LastHitCount => hitEnemiesThisAttack.Count;
+
+    public float LastHitTime { get; private set; }
 
     public IReadOnlyList<EnemyHealth> LastHitEnemies => hitEnemiesThisAttack;
 
@@ -49,6 +79,16 @@ public class MeleeWeapon : MonoBehaviour
     {
         isWeaponActive = true;
         hitEnemiesThisAttack.Clear();
+
+        LastComboStepIndex = attackPrepared ? preparedStepIndex : -1;
+        LastAttackWasFinisher = attackPrepared && finisherAttack;
+        if (!attackPrepared) finisherAttack = false;
+        attackPrepared = false;
+        preparedStepIndex = -1;
+
+        activeRadius = hitRadius * comboRadiusMultiplier;
+        activeArc = Mathf.Clamp(attackArc * comboArcMultiplier, 30f, 360f);
+
         GameAudio.PlaySwing();
 
         if (trail != null) trail.SetActive(true);
@@ -58,10 +98,38 @@ public class MeleeWeapon : MonoBehaviour
         TryDamageEnemiesInRadius();
     }
 
+    /// <summary>
+    /// Готовит удар по данным шага комбо. Вызывается до анимационного события,
+    /// чтобы урон, радиус и дуга соответствовали конкретному удару связки.
+    /// </summary>
+    public void PrepareAttack(WeaponComboStep step, int stepIndex, bool finisher,
+        float finisherMultiplier, float newArmorPierce, float newShieldPierce)
+    {
+        comboDamageMultiplier = step != null ? Mathf.Max(0.35f, step.damageMultiplier) : 1f;
+        comboRadiusMultiplier = step != null ? Mathf.Max(0.35f, step.radiusMultiplier) : 1f;
+        comboArcMultiplier = step != null ? Mathf.Max(0.35f, step.arcMultiplier) : 1f;
+        comboStaggerMultiplier = step != null ? Mathf.Max(0.35f, step.staggerMultiplier) : 1f;
+
+        finisherAttack = finisher;
+        finisherDamageMultiplier = finisher ? Mathf.Max(1f, finisherMultiplier) : 1f;
+        armorPierce = Mathf.Clamp01(newArmorPierce);
+        shieldPierce = Mathf.Clamp01(newShieldPierce);
+        attackPrepared = true;
+        preparedStepIndex = stepIndex;
+    }
+
     public void EndAttackWindow()
     {
         isWeaponActive = false;
         if (trail != null) trail.SetActive(false);
+
+        comboDamageMultiplier = 1f;
+        comboRadiusMultiplier = 1f;
+        comboArcMultiplier = 1f;
+        comboStaggerMultiplier = 1f;
+        finisherDamageMultiplier = 1f;
+        armorPierce = 0f;
+        shieldPierce = 0f;
     }
 
     /// <summary>Пересоздаёт след под текущую модель оружия и тип урона.</summary>
@@ -83,7 +151,7 @@ public class MeleeWeapon : MonoBehaviour
             if (hitEnemiesThisAttack.Contains(enemy)) continue;
 
             Vector3 toEnemy = enemy.AimPoint - origin;
-            if (toEnemy.magnitude > hitRadius) continue;
+            if (toEnemy.magnitude > activeRadius) continue;
             if (!IsInsideArc(toEnemy)) continue;
 
             sortedTargets.Add(enemy);
@@ -109,16 +177,24 @@ public class MeleeWeapon : MonoBehaviour
     {
         bool firstHit = hitEnemiesThisAttack.Count == 0;
 
-        Vector3 hitDirection = (enemy.AimPoint - transform.position).normalized;
+        Vector3 hitPoint = GetContactPoint(enemy, out Vector3 hitDirection);
+
+        float finalDamage = damage * comboDamageMultiplier;
+        if (finisherAttack) finalDamage *= finisherDamageMultiplier;
 
         enemy.TakeDamage(new DamageInfo
         {
-            amount = damage,
+            amount = finalDamage,
             type = damageType,
-            point = enemy.AimPoint,
-            direction = hitDirection
+            point = hitPoint,
+            direction = hitDirection,
+            armorPierce = armorPierce,
+            shieldPierce = shieldPierce,
+            staggerMultiplier = comboStaggerMultiplier,
+            isFinisher = finisherAttack
         });
 
+        LastHitTime = Time.time;
         hitEnemiesThisAttack.Add(enemy);
 
         if (!firstHit) return;
@@ -146,10 +222,43 @@ public class MeleeWeapon : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Точка контакта клинка с врагом. Именно сюда попадают искры и цифра урона,
+    /// поэтому эффект появляется у оружия, а не в центре модели зомби.
+    /// </summary>
+    private Vector3 GetContactPoint(EnemyHealth enemy, out Vector3 direction)
+    {
+        Vector3 from = transform.position;
+        Collider collider = enemy.GetComponent<Collider>();
+        if (collider == null) collider = enemy.GetComponentInChildren<Collider>();
+
+        Vector3 contact = from;
+
+        if (collider != null && collider.enabled)
+        {
+            Vector3 closest = collider.ClosestPoint(from);
+            // Если клинок уже внутри коллайдера, ClosestPoint возвращает сам from —
+            // это и есть точка удара, эффект остаётся на оружии.
+            contact = closest;
+        }
+        else
+        {
+            contact = enemy.AimPoint;
+        }
+
+        Vector3 delta = contact - from;
+        if (delta.sqrMagnitude < 0.0001f)
+        {
+            delta = enemy.AimPoint - from;
+        }
+
+        direction = delta.sqrMagnitude > 0.0001f ? delta.normalized : Vector3.up;
+        return contact;
+    }
+
     private bool IsInsideArc(Vector3 toEnemy)
     {
-        if (attackArc >= 359f) return true;
-        if (spinAttack) return true;
+        if (activeArc >= 359f) return true;
         if (playerAnimation != null && playerAnimation.IsSpinning) return true;
 
         toEnemy.y = 0f;
@@ -173,7 +282,7 @@ public class MeleeWeapon : MonoBehaviour
         if (hitEnemiesThisAttack.Contains(enemy)) return;
 
         Vector3 toEnemy = enemy.AimPoint - transform.position;
-        if (toEnemy.magnitude > hitRadius || !IsInsideArc(toEnemy)) return;
+        if (toEnemy.magnitude > activeRadius || !IsInsideArc(toEnemy)) return;
 
         DealDamage(enemy);
     }

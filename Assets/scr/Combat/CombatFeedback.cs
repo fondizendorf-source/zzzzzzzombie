@@ -85,6 +85,101 @@ public static class CombatFeedback
         }
     }
 
+    /// <summary>Искры и глухой звон, когда удар принимает щит.</summary>
+    public static void ShieldBlock(Vector3 point)
+    {
+        EnsureParticles();
+        if (particleSprite == null || particleMaterial == null) return;
+
+        Color spark = new Color(1f, 0.82f, 0.35f);
+        SpawnParticle(point, Vector3.zero, Color.Lerp(spark, Color.white, 0.5f),
+            0.11f, 0.13f, 3.2f, 0.01f);
+
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 velocity = (Random.insideUnitSphere + Vector3.up * 0.4f).normalized *
+                               Random.Range(1.8f, 4.2f);
+            SpawnParticle(point, velocity, spark, Random.Range(0.15f, 0.28f),
+                Random.Range(0.04f, 0.08f), 4.5f, 0.05f);
+        }
+    }
+
+    /// <summary>Щит разлетается: белая вспышка и металлические обломки.</summary>
+    public static void ShieldBreak(Vector3 point)
+    {
+        EnsureParticles();
+        if (particleSprite == null || particleMaterial == null) return;
+
+        SpawnParticle(point, Vector3.zero, Color.white, 0.16f, 0.22f, 1.4f, 0.02f);
+
+        Color metal = new Color(0.72f, 0.76f, 0.82f);
+        for (int i = 0; i < 10; i++)
+        {
+            Vector3 velocity = (Random.insideUnitSphere + Vector3.up * 0.55f).normalized *
+                               Random.Range(2.2f, 5.5f);
+            SpawnParticle(point, velocity, metal, Random.Range(0.3f, 0.55f),
+                Random.Range(0.06f, 0.13f), 6.5f, 0.04f);
+        }
+    }
+
+    /// <summary>Кислота: зелёные брызги в точке попадания снаряда.</summary>
+    public static void AcidSplash(Vector3 point, Color color)
+    {
+        EnsureParticles();
+        if (particleSprite == null || particleMaterial == null) return;
+
+        if (color.a <= 0.01f) color = new Color(0.45f, 1f, 0.25f);
+
+        SpawnParticle(point, Vector3.zero, Color.Lerp(color, Color.white, 0.4f),
+            0.13f, 0.18f, 2f, 0.03f);
+
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 velocity = (Random.insideUnitSphere + Vector3.up * 0.7f).normalized *
+                               Random.Range(2f, 4.8f);
+            SpawnParticle(point, velocity, color, Random.Range(0.25f, 0.5f),
+                Random.Range(0.06f, 0.13f), 5.8f, 0.05f);
+        }
+    }
+
+    /// <summary>Взрыв бомбера: яркая вспышка и разлетающиеся оранжевые искры.</summary>
+    public static void Explosion(Vector3 center)
+    {
+        EnsureParticles();
+        if (particleSprite == null || particleMaterial == null) return;
+
+        SpawnParticle(center, Vector3.zero, new Color(1f, 0.85f, 0.55f),
+            0.22f, 0.34f, 0.6f, 0.02f);
+
+        Color fire = new Color(1f, 0.42f, 0.08f);
+        Color smoke = new Color(0.22f, 0.2f, 0.18f);
+
+        for (int i = 0; i < 14; i++)
+        {
+            Vector3 velocity = (Random.insideUnitSphere + Vector3.up * 0.35f).normalized *
+                               Random.Range(2.5f, 7f);
+            SpawnParticle(center, velocity, i < 10 ? fire : smoke,
+                Random.Range(0.3f, 0.65f), Random.Range(0.1f, 0.22f), 4.5f, 0.06f);
+        }
+    }
+
+    /// <summary>Подбор предмета: короткий восходящий сноп частиц.</summary>
+    public static void Pickup(Vector3 point, Color color)
+    {
+        EnsureParticles();
+        if (particleSprite == null || particleMaterial == null) return;
+
+        if (color.a <= 0.01f) color = new Color(1f, 0.85f, 0.35f);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Vector3 velocity = (Random.insideUnitSphere * 0.5f + Vector3.up).normalized *
+                               Random.Range(1.2f, 2.8f);
+            SpawnParticle(point, velocity, color, Random.Range(0.2f, 0.4f),
+                Random.Range(0.05f, 0.1f), 2.2f, 0.04f);
+        }
+    }
+
     private static void SpawnParticle(Vector3 position, Vector3 velocity, Color color, float lifetime,
         float size, float gravity, float drag)
     {

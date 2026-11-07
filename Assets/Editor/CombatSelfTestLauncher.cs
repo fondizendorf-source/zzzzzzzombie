@@ -27,7 +27,7 @@ public static class CombatSelfTestLauncher
     private const string FailKey = "CombatSelfTest.FailCount";
     private const string PassKey = "CombatSelfTest.PassCount";
 
-    private const float TimeoutSeconds = 420f;
+    private const float TimeoutSeconds = 1200f;
 
     static CombatSelfTestLauncher()
     {

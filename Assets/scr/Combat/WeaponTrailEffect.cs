@@ -118,7 +118,7 @@ public class WeaponTrailEffect : MonoBehaviour
         if (trail == null) return;
 
         trail.emitting = active;
-        if (active) trail.Clear();
+        trail.Clear();
     }
 
     public void SetWidthMultiplier(float multiplier)

@@ -22,6 +22,14 @@ public struct DamageInfo
     public bool isDot;
     public bool fromProjectile;
 
+    [Tooltip("0 — броня работает полностью, 1 — урон игнорирует броню")]
+    public float armorPierce;
+    [Tooltip("0 — щит держит удар, 1 — урон проходит сквозь щит")]
+    public float shieldPierce;
+    [Tooltip("Множитель длительности стана. 0 трактуется как 1")]
+    public float staggerMultiplier;
+    public bool isFinisher;
+
     public static DamageInfo Direct(float amount, DamageType type, Vector3 point, Vector3 direction)
     {
         return new DamageInfo
@@ -29,7 +37,8 @@ public struct DamageInfo
             amount = amount,
             type = type,
             point = point,
-            direction = direction
+            direction = direction,
+            staggerMultiplier = 1f
         };
     }
 }

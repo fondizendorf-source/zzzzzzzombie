@@ -66,6 +66,12 @@ public class ThrowingKnifeSystem : MonoBehaviour
         {
             knifePrefab = Resources.Load<GameObject>("ThrowingKnife");
         }
+
+        // Ножи выпадают с зомби сами, даже если сцена не была перенастроена.
+        if (GetComponent<KnifeDropSystem>() == null)
+        {
+            gameObject.AddComponent<KnifeDropSystem>();
+        }
     }
 
     private void Start()

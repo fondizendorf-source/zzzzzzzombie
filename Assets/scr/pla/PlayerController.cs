@@ -31,6 +31,9 @@ public class PlayerController : MonoBehaviour
     private float nextAttackTime;
     private float attackLockUntil;
 
+    private int comboStepIndex;
+    private float lastComboAttackTime = -999f;
+
     private static readonly int RunningHash = Animator.StringToHash("IsRunning");
 
     public bool IsDead => playerHealth != null && playerHealth.IsDead;
@@ -52,6 +55,7 @@ public class PlayerController : MonoBehaviour
         playerHealth = GetComponent<PlayerHealth>();
         weaponSystem = GetComponent<WeaponSystem>();
         if (weaponSystem == null) weaponSystem = GetComponentInChildren<WeaponSystem>(true);
+        if (weaponSystem != null) weaponSystem.WeaponChanged += OnWeaponChanged;
 
         // Камера от третьего лица: в бою курсор захвачен и вращает обзор.
         // В режиме строительства PlayerController сам отпустит курсор.
@@ -81,26 +85,79 @@ public class PlayerController : MonoBehaviour
         {
             // Удар направлен туда, куда смотрит камера.
             FaceCameraForward();
+            BeginAttack();
+        }
+    }
 
-            float cooldown = weaponSystem != null ? weaponSystem.CurrentAttackCooldown : attackCooldown;
-            nextAttackTime = Time.time + Mathf.Max(0.1f, cooldown);
+    /// <summary>
+    /// Начинает следующий удар. Клик внутри окна комбо продолжает связку
+    /// (не больше трёх шагов), иначе комбо начинается заново.
+    /// </summary>
+    private void BeginAttack()
+    {
+        int stepIndex = 0;
+        float cooldown = attackCooldown;
+        bool spin = false;
+        float spinDuration = 0.65f;
+        PlayerAnimation.AttackStyle style = PlayerAnimation.AttackStyle.OneHanded;
 
-            if (playerAnimation != null)
+        if (weaponSystem != null)
+        {
+            if (Time.time - lastComboAttackTime <= weaponSystem.ComboResetWindow)
             {
-                PlayerAnimation.AttackStyle style = weaponSystem != null
-                    ? weaponSystem.AttackStyle
-                    : PlayerAnimation.AttackStyle.OneHanded;
-
-                playerAnimation.TriggerAttack(
-                    style,
-                    weaponSystem != null && weaponSystem.CurrentSpinAttack,
-                    weaponSystem != null ? weaponSystem.CurrentSpinDuration : 0.65f);
+                stepIndex = (comboStepIndex + 1) % weaponSystem.ComboLength;
             }
-            else if (animator != null)
+
+            WeaponComboStep step = weaponSystem.GetComboStep(stepIndex);
+            bool finisher = weaponSystem.IsFinisherStep(stepIndex);
+
+            cooldown = weaponSystem.GetStepCooldown(stepIndex);
+            spin = weaponSystem.ShouldSpin(stepIndex);
+            spinDuration = weaponSystem.CurrentSpinDuration;
+            style = weaponSystem.AttackStyle;
+
+            if (meleeWeapon != null)
             {
-                animator.SetTrigger("Attack");
+                meleeWeapon.PrepareAttack(step, stepIndex, finisher,
+                    weaponSystem.CurrentFinisherDamageMultiplier,
+                    weaponSystem.CurrentArmorPierce,
+                    weaponSystem.CurrentShieldPierce);
             }
         }
+        else if (meleeWeapon != null)
+        {
+            meleeWeapon.PrepareAttack(null, 0, false, 1f, 0f, 0f);
+        }
+
+        comboStepIndex = stepIndex;
+        lastComboAttackTime = Time.time;
+        nextAttackTime = Time.time + Mathf.Max(0.1f, cooldown);
+
+        if (playerAnimation != null)
+        {
+            playerAnimation.TriggerCombo(style, stepIndex, spin, spinDuration);
+        }
+        else if (animator != null)
+        {
+            animator.SetTrigger("Attack");
+        }
+    }
+
+    /// <summary>Сбрасывает связку — например, после смены оружия.</summary>
+    public void ResetCombo()
+    {
+        comboStepIndex = 0;
+        lastComboAttackTime = -999f;
+    }
+
+    private void OnWeaponChanged(int index)
+    {
+        ResetCombo();
+    }
+
+    private void OnDestroy()
+    {
+        if (weaponSystem != null) weaponSystem.WeaponChanged -= OnWeaponChanged;
     }
 
     void FixedUpdate()

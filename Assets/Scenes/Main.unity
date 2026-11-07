@@ -574,6 +574,7 @@ GameObject:
   - component: {fileID: 788938901}
   - component: {fileID: 788938902}
   - component: {fileID: 788938903}
+  - component: {fileID: 788938904}
   m_Layer: 6
   m_Name: player
   m_TagString: Player
@@ -777,6 +778,43 @@ MonoBehaviour:
     maxTargets: 3
     spinAttack: 0
     spinDuration: 0.65
+    spinOnFinisher: 0
+    armorPierce: 0
+    shieldPierce: 0
+    comboResetWindow: 1.55
+    finisherDamageMultiplier: 1.45
+    combo:
+    - animationTrigger: Combo1
+      damageMultiplier: 0.85
+      radiusMultiplier: 0.95
+      arcMultiplier: 1
+      staggerMultiplier: 1
+      cooldownMultiplier: 0.95
+      description: "\u0431\u044B\u0441\u0442\u0440\u044B\u0439 \u043A\u043E\u0441\u043E\u0439
+        \u0437\u0430\u043C\u0430\u0445"
+    - animationTrigger: Combo2
+      damageMultiplier: 1
+      radiusMultiplier: 1
+      arcMultiplier: 1
+      staggerMultiplier: 1
+      cooldownMultiplier: 0.9
+      description: "\u043E\u0431\u0440\u0430\u0442\u043D\u044B\u0439 \u0437\u0430\u043C\u0430\u0445"
+    - animationTrigger: Combo3
+      damageMultiplier: 1.25
+      radiusMultiplier: 1.05
+      arcMultiplier: 1.1
+      staggerMultiplier: 1.15
+      cooldownMultiplier: 1
+      description: "\u043A\u0440\u043E\u0432\u043E\u0442\u043E\u0447\u0430\u0449\u0438\u0439
+        \u0444\u0438\u043D\u0438\u0448\u0435\u0440"
+    roleName: "\u0414\u0443\u044D\u043B\u044F\u043D\u0442"
+    roleDescription: "\u0411\u044B\u0441\u0442\u0440\u043E\u0435 \u043A\u043E\u043C\u0431\u043E,
+      \u043A\u0440\u043E\u0432\u043E\u0442\u0435\u0447\u0435\u043D\u0438\u0435 \u0438
+      \u0443\u0441\u0438\u043B\u0435\u043D\u043D\u044B\u0439 \u0442\u0440\u0435\u0442\u0438\u0439
+      \u0443\u0434\u0430\u0440. \u041C\u0438\u043D\u0443\u0441: \u043A\u043E\u0440\u043E\u0442\u043A\u0430\u044F
+      \u0434\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F, \u0432\u0441\u0435\u0433\u043E
+      3 \u0446\u0435\u043B\u0438."
+    animatorOverride: {fileID: 22100000, guid: 9ed5b132b924e6448852412e00a28e4c, type: 2}
     gripLocalPosition: {x: 0, y: 0.05, z: 0}
     gripLocalEuler: {x: 0, y: 0, z: 90}
     gripRoll: 90
@@ -792,6 +830,42 @@ MonoBehaviour:
     maxTargets: 5
     spinAttack: 0
     spinDuration: 0.65
+    spinOnFinisher: 0
+    armorPierce: 0.55
+    shieldPierce: 0
+    comboResetWindow: 2.1
+    finisherDamageMultiplier: 1.3
+    combo:
+    - animationTrigger: Combo1
+      damageMultiplier: 1
+      radiusMultiplier: 0.95
+      arcMultiplier: 0.85
+      staggerMultiplier: 1.1
+      cooldownMultiplier: 1
+      description: "\u0448\u0438\u0440\u043E\u043A\u0438\u0439 \u0437\u0430\u043C\u0430\u0445"
+    - animationTrigger: Combo2
+      damageMultiplier: 1.1
+      radiusMultiplier: 1
+      arcMultiplier: 0.95
+      staggerMultiplier: 1.15
+      cooldownMultiplier: 1
+      description: "\u0433\u043E\u0440\u0438\u0437\u043E\u043D\u0442\u0430\u043B\u044C\u043D\u0430\u044F
+        \u0434\u0443\u0433\u0430"
+    - animationTrigger: Combo3
+      damageMultiplier: 1.35
+      radiusMultiplier: 1.1
+      arcMultiplier: 1.1
+      staggerMultiplier: 1.3
+      cooldownMultiplier: 1.05
+      description: "\u0441\u043E\u043A\u0440\u0443\u0448\u0430\u044E\u0449\u0438\u0439
+        \u0443\u0434\u0430\u0440"
+    roleName: "\u0421\u043E\u043A\u0440\u0443\u0448\u0438\u0442\u0435\u043B\u044C"
+    roleDescription: "\u0428\u0438\u0440\u043E\u043A\u0430\u044F \u0434\u0443\u0433\u0430
+      \u0438 \u043F\u0440\u043E\u0431\u043E\u0439 \u0431\u0440\u043E\u043D\u0438,
+      \u0434\u043E 5 \u0446\u0435\u043B\u0435\u0439. \u041C\u0438\u043D\u0443\u0441:
+      \u043C\u0435\u0434\u043B\u0435\u043D\u043D\u044B\u0435 \u0437\u0430\u043C\u0430\u0445\u0438,
+      \u043F\u0440\u043E\u043C\u0430\u0445 \u0434\u043E\u0440\u043E\u0433\u043E \u0441\u0442\u043E\u0438\u0442."
+    animatorOverride: {fileID: 22100000, guid: 1c361d6c242307a4983fa2228c67bf9e, type: 2}
     gripLocalPosition: {x: 0, y: 0.12, z: 0}
     gripLocalEuler: {x: 0, y: 0, z: 90}
     gripRoll: 90
@@ -807,6 +881,42 @@ MonoBehaviour:
     maxTargets: 1
     spinAttack: 0
     spinDuration: 0.65
+    spinOnFinisher: 0
+    armorPierce: 0.15
+    shieldPierce: 1
+    comboResetWindow: 1.9
+    finisherDamageMultiplier: 1.35
+    combo:
+    - animationTrigger: Combo1
+      damageMultiplier: 0.95
+      radiusMultiplier: 0.95
+      arcMultiplier: 0.9
+      staggerMultiplier: 0.9
+      cooldownMultiplier: 1
+      description: "\u043A\u043E\u0440\u043E\u0442\u043A\u0438\u0439 \u0443\u043A\u043E\u043B"
+    - animationTrigger: Combo2
+      damageMultiplier: 1.05
+      radiusMultiplier: 1
+      arcMultiplier: 1
+      staggerMultiplier: 1
+      cooldownMultiplier: 0.95
+      description: "\u0443\u043A\u043E\u043B \u0441 \u0432\u044B\u043F\u0430\u0434\u043E\u043C"
+    - animationTrigger: Combo3
+      damageMultiplier: 1.35
+      radiusMultiplier: 1.1
+      arcMultiplier: 1.2
+      staggerMultiplier: 1.2
+      cooldownMultiplier: 1
+      description: "\u043F\u0440\u043E\u043D\u0437\u0430\u044E\u0449\u0438\u0439
+        \u0444\u0438\u043D\u0438\u0448\u0435\u0440"
+    roleName: "\u0421\u043A\u0430\u0439\u0440\u043C\u0438\u0448\u0435\u0440"
+    roleDescription: "\u0414\u043B\u0438\u043D\u043D\u044B\u0439 \u043A\u043E\u043B\u044E\u0449\u0438\u0439
+      \u0443\u0434\u0430\u0440, \u0438\u0433\u043D\u043E\u0440\u0438\u0440\u0443\u0435\u0442
+      \u0449\u0438\u0442 \u0438 \u0441\u0438\u043B\u044C\u043D\u0435\u0435 \u0431\u044C\u0451\u0442
+      \u0431\u043E\u0441\u0441\u043E\u0432. \u041C\u0438\u043D\u0443\u0441: \u0443\u0437\u043A\u0438\u0439
+      \u0441\u0435\u043A\u0442\u043E\u0440 \u0438 \u0442\u043E\u043B\u044C\u043A\u043E
+      \u043E\u0434\u043D\u0430 \u0446\u0435\u043B\u044C."
+    animatorOverride: {fileID: 22100000, guid: 7cd0b05d5daa8f74195d6039ca3136e6, type: 2}
     gripLocalPosition: {x: 0, y: 0.1, z: 0}
     gripLocalEuler: {x: 0, y: 0, z: 90}
     gripRoll: 90
@@ -822,6 +932,41 @@ MonoBehaviour:
     maxTargets: 0
     spinAttack: 1
     spinDuration: 0.65
+    spinOnFinisher: 1
+    armorPierce: 0.25
+    shieldPierce: 0
+    comboResetWindow: 2.3
+    finisherDamageMultiplier: 1.45
+    combo:
+    - animationTrigger: Combo1
+      damageMultiplier: 0.9
+      radiusMultiplier: 1
+      arcMultiplier: 0.72
+      staggerMultiplier: 1.25
+      cooldownMultiplier: 1
+      description: "\u0442\u044F\u0436\u0451\u043B\u044B\u0439 \u0437\u0430\u043C\u0430\u0445"
+    - animationTrigger: Combo2
+      damageMultiplier: 1.05
+      radiusMultiplier: 1
+      arcMultiplier: 0.78
+      staggerMultiplier: 1.4
+      cooldownMultiplier: 1
+      description: "\u0431\u043E\u043A\u043E\u0432\u043E\u0439 \u0443\u0434\u0430\u0440"
+    - animationTrigger: Combo3
+      damageMultiplier: 1.4
+      radiusMultiplier: 1.05
+      arcMultiplier: 1
+      staggerMultiplier: 1.8
+      cooldownMultiplier: 1.05
+      description: "\u043A\u0440\u0443\u0433\u043E\u0432\u043E\u0439 \u0432\u0438\u0445\u0440\u044C"
+    roleName: "\u0422\u0430\u043D\u043A"
+    roleDescription: "\u0422\u0440\u0435\u0442\u0438\u0439 \u0443\u0434\u0430\u0440
+      \u2014 \u0432\u0438\u0445\u0440\u044C \u043D\u0430 360\xB0, \u0441\u0438\u043B\u044C\u043D\u044B\u0439
+      \u0441\u0442\u0430\u043D \u0438 \u0432\u0441\u0435 \u0446\u0435\u043B\u0438
+      \u0432\u043E\u043A\u0440\u0443\u0433. \u041C\u0438\u043D\u0443\u0441: \u0441\u0430\u043C\u044B\u0439
+      \u043C\u0435\u0434\u043B\u0435\u043D\u043D\u044B\u0439, \u043A\u043E\u043C\u0431\u043E
+      \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0442\u0435\u0440\u043F\u0435\u043D\u0438\u044F."
+    animatorOverride: {fileID: 22100000, guid: 6522763eef9fcda4191cc7de351028a9, type: 2}
     gripLocalPosition: {x: 0, y: 0.05, z: 0}
     gripLocalEuler: {x: 0, y: 0, z: 90}
     gripRoll: 90
@@ -852,6 +997,22 @@ MonoBehaviour:
   maxLifetime: 5
   knifePrefab: {fileID: 5214739907052279752, guid: b978da7631027e74684268588f39ff04, type: 3}
   shakeAmount: 0.05
+--- !u!114 &788938904
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 788938874}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1eee484fd9a21a4989b07ee56e4c6c9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KnifeDropSystem
+  dropChance: 0.24
+  pityKills: 5
+  maxPickups: 8
+  pickupPrefab: {fileID: 962365105113957304, guid: bf020396c7930604ebe27ca2a573d5af, type: 3}
 --- !u!1 &963830006
 GameObject:
   m_ObjectHideFlags: 0
@@ -1117,6 +1278,85 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WaveManager
   zombiePrefab: {fileID: 9064463162484193377, guid: bb9c304f2dd185e47a7629091f5e8ebb, type: 3}
   bossPrefab: {fileID: 9064463162484193377, guid: bb9c304f2dd185e47a7629091f5e8ebb, type: 3}
+  useArchetypes: 1
+  archetypes:
+  - type: 0
+    displayName: "\u0425\u043E\u0434\u043E\u043A"
+    healthMultiplier: 1
+    damageMultiplier: 1
+    speedMultiplier: 1
+    scaleMultiplier: 1
+    damageResistance: 0
+    goldMultiplier: 1
+    unlockWave: 1
+    weight: 10
+    tint: {r: 1, g: 1, b: 1, a: 1}
+  - type: 1
+    displayName: "\u0411\u0435\u0433\u0443\u043D"
+    healthMultiplier: 0.65
+    damageMultiplier: 0.85
+    speedMultiplier: 1.45
+    scaleMultiplier: 0.9
+    damageResistance: 0
+    goldMultiplier: 1.05
+    unlockWave: 2
+    weight: 6
+    tint: {r: 0.78, g: 0.92, b: 0.58, a: 1}
+  - type: 2
+    displayName: "\u0429\u0438\u0442\u043E\u043D\u043E\u0441\u0435\u0446"
+    healthMultiplier: 1.5
+    damageMultiplier: 1.1
+    speedMultiplier: 0.72
+    scaleMultiplier: 1.05
+    damageResistance: 0.1
+    goldMultiplier: 1.3
+    unlockWave: 4
+    weight: 5
+    tint: {r: 0.55, g: 0.62, b: 0.74, a: 1}
+  - type: 3
+    displayName: "\u0411\u0440\u043E\u043D\u043D\u0438\u043A"
+    healthMultiplier: 1.7
+    damageMultiplier: 1.15
+    speedMultiplier: 0.8
+    scaleMultiplier: 1.08
+    damageResistance: 0.5
+    goldMultiplier: 1.5
+    unlockWave: 6
+    weight: 4.5
+    tint: {r: 0.42, g: 0.47, b: 0.56, a: 1}
+  - type: 4
+    displayName: "\u0413\u0440\u043E\u043C\u0438\u043B\u0430"
+    healthMultiplier: 3.2
+    damageMultiplier: 1.8
+    speedMultiplier: 0.7
+    scaleMultiplier: 1.4
+    damageResistance: 0.25
+    goldMultiplier: 2.2
+    unlockWave: 9
+    weight: 3
+    tint: {r: 0.62, g: 0.5, b: 0.34, a: 1}
+  - type: 5
+    displayName: "\u041F\u043B\u0435\u0432\u0443\u043D"
+    healthMultiplier: 0.9
+    damageMultiplier: 0.6
+    speedMultiplier: 0.95
+    scaleMultiplier: 0.98
+    damageResistance: 0
+    goldMultiplier: 1.4
+    unlockWave: 7
+    weight: 3.5
+    tint: {r: 0.48, g: 0.8, b: 0.42, a: 1}
+  - type: 6
+    displayName: "\u0411\u043E\u043C\u0431\u0435\u0440"
+    healthMultiplier: 0.8
+    damageMultiplier: 0.7
+    speedMultiplier: 1.15
+    scaleMultiplier: 1
+    damageResistance: 0
+    goldMultiplier: 1.3
+    unlockWave: 11
+    weight: 3
+    tint: {r: 0.75, g: 0.38, b: 0.3, a: 1}
   firstWaveDelay: 15
   timeBetweenWaves: 20
   spawnInterval: 0.7

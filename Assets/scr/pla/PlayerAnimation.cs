@@ -24,6 +24,9 @@ public class PlayerAnimation : MonoBehaviour
     private static readonly int AttackPolearmHash = Animator.StringToHash("AttackPolearm");
     private static readonly int AttackUALHash = Animator.StringToHash("AttackUAL");
     private static readonly int AttackSpinHash = Animator.StringToHash("AttackSpin");
+    private static readonly int Combo1Hash = Animator.StringToHash("Combo1");
+    private static readonly int Combo2Hash = Animator.StringToHash("Combo2");
+    private static readonly int Combo3Hash = Animator.StringToHash("Combo3");
     private static readonly int DeathHash = Animator.StringToHash("Death");
 
     private bool hasSpeed;
@@ -34,6 +37,9 @@ public class PlayerAnimation : MonoBehaviour
     private bool hasAttackPolearm;
     private bool hasAttackUAL;
     private bool hasAttackSpin;
+    private bool hasCombo1;
+    private bool hasCombo2;
+    private bool hasCombo3;
     private bool hasDeath;
 
     private bool leftNext = true;
@@ -59,6 +65,7 @@ public class PlayerAnimation : MonoBehaviour
         hasSpeed = hasRunning = hasAttack = hasAttackLeft = false;
         hasAttackHeavy = hasAttackPolearm = hasDeath = false;
         hasAttackUAL = hasAttackSpin = false;
+        hasCombo1 = hasCombo2 = hasCombo3 = false;
 
         if (animator == null || animator.runtimeAnimatorController == null) return;
 
@@ -73,6 +80,9 @@ public class PlayerAnimation : MonoBehaviour
             else if (parameters[i].nameHash == AttackPolearmHash) hasAttackPolearm = true;
             else if (parameters[i].nameHash == AttackUALHash) hasAttackUAL = true;
             else if (parameters[i].nameHash == AttackSpinHash) hasAttackSpin = true;
+            else if (parameters[i].nameHash == Combo1Hash) hasCombo1 = true;
+            else if (parameters[i].nameHash == Combo2Hash) hasCombo2 = true;
+            else if (parameters[i].nameHash == Combo3Hash) hasCombo3 = true;
             else if (parameters[i].nameHash == DeathHash) hasDeath = true;
         }
     }
@@ -84,6 +94,30 @@ public class PlayerAnimation : MonoBehaviour
 
         if (hasSpeed) animator.SetFloat(SpeedHash, Mathf.Clamp01(speed01));
         if (hasRunning) animator.SetBool(RunningHash, running);
+    }
+
+    /// <summary>
+    /// Запускает конкретный шаг комбо (0–2). Состояния Combo1/2/3 общие для всех
+    /// оружий, а нужные клипы подставляет AnimatorOverrideController оружия.
+    /// </summary>
+    public void TriggerCombo(AttackStyle style, int stepIndex, bool spin = false,
+        float spinDuration = 0.65f)
+    {
+        if (animator == null) return;
+
+        int index = Mathf.Clamp(stepIndex, 0, 2);
+        bool hasStep = index == 0 ? hasCombo1 : (index == 1 ? hasCombo2 : hasCombo3);
+
+        if (!hasStep)
+        {
+            // Страховка для старых контроллеров без комбо-состояний.
+            TriggerAttack(style, spin, spinDuration);
+            return;
+        }
+
+        if (spin) StartSpin(spinDuration);
+
+        animator.SetTrigger(index == 0 ? Combo1Hash : (index == 1 ? Combo2Hash : Combo3Hash));
     }
 
     /// <summary>
