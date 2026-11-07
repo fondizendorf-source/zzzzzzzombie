@@ -4,8 +4,9 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Меню паузы по Esc: продолжить, громкость, чувствительность камеры, рестарт.
-/// Пока открыто, игра полностью стоит, курсор свободен, ввод игрока заблокирован.
+/// Меню паузы по Esc: продолжить, громкость, чувствительность камеры, рестарт
+/// и выход из игры. Пока открыто, игра полностью стоит, курсор свободен,
+/// ввод игрока заблокирован.
 /// </summary>
 [DefaultExecutionOrder(-200)]
 public class PauseMenuUI : MonoBehaviour
@@ -69,6 +70,13 @@ public class PauseMenuUI : MonoBehaviour
 
     private void Update()
     {
+        // Быстрый выход из меню паузы с клавиатуры.
+        if (isOpen && Input.GetKeyDown(KeyCode.F10))
+        {
+            QuitGame();
+            return;
+        }
+
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
 
         if (UpgradeUI.IsOpen) return;
@@ -177,7 +185,38 @@ public class PauseMenuUI : MonoBehaviour
     {
         Restart();
     }
+
+    /// <summary>Только для автоматических Play Mode проверок.</summary>
+    public bool HasQuitButtonForTests()
+    {
+        if (root == null) Build();
+        if (root == null) return false;
+
+        foreach (Button button in root.GetComponentsInChildren<Button>(true))
+        {
+            Text label = button.GetComponentInChildren<Text>(true);
+            if (label != null && label.text == "Выйти из игры") return true;
+        }
+
+        return false;
+    }
 #endif
+
+    private void QuitGame()
+    {
+        Time.timeScale = 1f;
+        GameTime.ClearPauses();
+        isOpen = false;
+        GameAudio.PlayClick();
+
+        Debug.Log("[PauseMenuUI] Выход из игры");
+
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
 
     // ==========================================================
     // UI
@@ -211,7 +250,7 @@ public class PauseMenuUI : MonoBehaviour
         panel.anchorMin = new Vector2(0.5f, 0.5f);
         panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.sizeDelta = new Vector2(780f, 700f);
+        panel.sizeDelta = new Vector2(780f, 840f);
         panel.anchoredPosition = Vector2.zero;
         panel.gameObject.AddComponent<Image>().color = PanelColor;
 
@@ -227,10 +266,11 @@ public class PauseMenuUI : MonoBehaviour
 
         CreateButton(panel, "Продолжить", -130f, new Color(0.18f, 0.55f, 0.28f), Close);
         CreateButton(panel, "Начать заново", -230f, new Color(0.55f, 0.25f, 0.2f), Restart);
+        CreateButton(panel, "Выйти из игры", -330f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
 
         Text hint = CreateText("Hint", panel, 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
-        SetRect(hint.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -315f), new Vector2(600f, 32f));
-        hint.text = "Esc — продолжить игру";
+        SetRect(hint.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -395f), new Vector2(600f, 32f));
+        hint.text = "Esc — продолжить игру   •   F10 — выйти";
 
         root.SetActive(false);
     }

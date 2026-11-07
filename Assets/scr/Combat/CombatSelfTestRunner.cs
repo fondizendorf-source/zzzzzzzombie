@@ -69,6 +69,8 @@ public class CombatSelfTestRunner : MonoBehaviour
 
         CheckWeaponDefinitions();
         CheckAnimatorParameters();
+        CheckKnightVisual();
+        CheckPauseMenuQuitButton();
 
         yield return TestDamageTypes();
         yield return TestMeleeTargetLimits();
@@ -79,6 +81,7 @@ public class CombatSelfTestRunner : MonoBehaviour
         yield return TestAttackEvents();
         yield return TestThrowingKnives();
         yield return TestKnifeDrops();
+        yield return TestBuildingPlacement();
         yield return CaptureCombatScreenshots();
         yield return TestHudAfterReload();
 
@@ -187,6 +190,23 @@ public class CombatSelfTestRunner : MonoBehaviour
         Check("animator has original attacks",
             HasParameter("Attack") && HasParameter("AttackLeft") &&
             HasParameter("AttackHeavy") && HasParameter("AttackPolearm"));
+    }
+
+    private void CheckKnightVisual()
+    {
+        PlayerKnightVisual knight = player.GetComponent<PlayerKnightVisual>();
+        Check("knight visual attached", knight != null);
+        Check("knight armor assembled",
+            knight != null && knight.ArmorPieceCount >= 30,
+            knight != null ? knight.ArmorPieceCount + " pieces" : "null");
+    }
+
+    private void CheckPauseMenuQuitButton()
+    {
+        PauseMenuUI pause = FindFirstObjectByType<PauseMenuUI>();
+        Check("pause menu exists", pause != null);
+        Check("pause menu has quit button",
+            pause != null && pause.HasQuitButtonForTests());
     }
 
     private bool HasParameter(string name)
@@ -1023,6 +1043,63 @@ public class CombatSelfTestRunner : MonoBehaviour
     }
 
     // ---------------------------------------------------------------
+    //  Постройки
+    // ---------------------------------------------------------------
+
+    private IEnumerator TestBuildingPlacement()
+    {
+        BuildManager build = BuildManager.Instance;
+        Check("build manager exists", build != null);
+
+        if (build == null) yield break;
+
+        GameObject prefab = build.GetPrefab(BuildManager.BuildingType.Farm);
+        Check("farm prefab assigned", prefab != null);
+
+        if (prefab == null) yield break;
+
+        // Свободная площадка в стороне от игрока, чтобы проверять только
+        // пересечение тестового здания с его копиями.
+        Vector3 point = GroundAt(player.transform.position +
+                                 player.transform.forward * 18f +
+                                 player.transform.right * 8f);
+
+        GameObject testBuilding = Instantiate(prefab, point + Vector3.up * 0.02f,
+            Quaternion.identity);
+        testBuilding.name = "BuildPlacementTest";
+        yield return null;
+
+        Bounds buildingBounds = build.CalculateBoundsForTests(testBuilding);
+        build.RegisterBuildingForTests(testBuilding);
+
+        Bounds overlap = buildingBounds;
+        Check("building overlap blocked",
+            !build.IsPositionFreeForTests(overlap, overlap.center),
+            $"size={buildingBounds.size}");
+
+        Bounds roof = buildingBounds;
+        roof.center = new Vector3(
+            buildingBounds.center.x,
+            buildingBounds.max.y + buildingBounds.extents.y + 0.05f,
+            buildingBounds.center.z);
+
+        Check("building on roof blocked",
+            !build.IsPositionFreeForTests(roof, roof.center),
+            $"roof center y={roof.center.y:0.00}");
+
+        Bounds adjacent = buildingBounds;
+        adjacent.center += Vector3.right * (buildingBounds.size.x + 3f);
+
+        Check("building beside allowed",
+            build.IsPositionFreeForTests(adjacent, adjacent.center),
+            $"offset={buildingBounds.size.x + 3f:0.00}");
+
+        build.UnregisterBuildingForTests(testBuilding);
+        Destroy(testBuilding);
+        yield return null;
+    }
+
+    // ---------------------------------------------------------------
     //  Скриншоты
     // ---------------------------------------------------------------
 
@@ -1196,6 +1273,24 @@ public class CombatSelfTestRunner : MonoBehaviour
 
         SetPlayerVisible(true);
         ClearZombies();
+        yield return null;
+
+        // Портреты рыцаря: спереди и со спины, чтобы проверять броню, плащ и щит.
+        EnsureWeapon(0);
+        animation.ResetForRevive();
+        yield return null;
+
+        yield return CaptureFrom("knight_front",
+            center + Vector3.up * 1.05f,
+            center + face * 3.2f + Vector3.up * 1.55f,
+            38f);
+
+        yield return CaptureFrom("knight_back",
+            center + Vector3.up * 1.05f,
+            center - face * 3.2f + Vector3.up * 1.55f,
+            38f);
+
+        animation.ResetForRevive();
         yield return null;
     }
 

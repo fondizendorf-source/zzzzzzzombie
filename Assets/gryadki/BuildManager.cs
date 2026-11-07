@@ -67,6 +67,8 @@ public class BuildManager : MonoBehaviour
     [SerializeField] private float maxRayDistance = 500f;
     [Tooltip("Минимальное расстояние от игрока до постройки")]
     [SerializeField] private float minDistanceToPlayer = 1.2f;
+    [Tooltip("Запас над крышей, чтобы постройку нельзя было поставить на другое здание")]
+    [SerializeField] private float roofClearance = 0.75f;
 
     private BuildingType currentType = BuildingType.Farm;
     private Transform playerTransform;
@@ -273,7 +275,7 @@ public class BuildManager : MonoBehaviour
 
         ghostBounds = CalculateBounds(ghost);
 
-        ghostValid = IsPositionFree(ghostBounds) && CanAfford(currentType);
+        ghostValid = IsPositionFree(ghostBounds, ghostPosition) && CanAfford(currentType);
         ApplyGhostMaterial(ghostValid ? ghostOkMaterial : ghostBadMaterial);
     }
 
@@ -296,7 +298,7 @@ public class BuildManager : MonoBehaviour
         return mask;
     }
 
-    private bool IsPositionFree(Bounds bounds)
+    private bool IsPositionFree(Bounds bounds, Vector3 position)
     {
         for (int i = placedBuildings.Count - 1; i >= 0; i--)
         {
@@ -308,7 +310,13 @@ public class BuildManager : MonoBehaviour
             }
 
             Bounds existing = record.Bounds;
+
+            // Полные габариты здания плюс запас сверху: призрак, поставленный
+            // на крышу, должен считаться пересекающимся с этим зданием.
             existing.Expand(0.1f);
+            Vector3 existingMax = existing.max;
+            existingMax.y += Mathf.Max(0.1f, roofClearance);
+            existing.max = existingMax;
 
             // Немного уменьшаем призрак, чтобы баррикады можно было ставить вплотную
             Bounds check = bounds;
@@ -323,7 +331,7 @@ public class BuildManager : MonoBehaviour
         if (playerTransform != null)
         {
             Vector3 playerFlat = new Vector3(playerTransform.position.x, 0f, playerTransform.position.z);
-            Vector3 ghostFlat = new Vector3(ghostPosition.x, 0f, ghostPosition.z);
+            Vector3 ghostFlat = new Vector3(position.x, 0f, position.z);
 
             if (Vector3.Distance(playerFlat, ghostFlat) < Mathf.Max(0.1f, minDistanceToPlayer)) return false;
         }
@@ -345,7 +353,7 @@ public class BuildManager : MonoBehaviour
             return;
         }
 
-        if (!IsPositionFree(ghostBounds))
+        if (!IsPositionFree(ghostBounds, ghostPosition))
         {
             Fail("Здесь уже что-то стоит");
             return;
@@ -644,13 +652,16 @@ public class BuildManager : MonoBehaviour
 
     private static Bounds CalculateBounds(GameObject go)
     {
-        Renderer[] renderers = go.GetComponentsInChildren<Renderer>(true);
         bool hasBounds = false;
         Bounds result = new Bounds(go.transform.position, Vector3.one);
 
-        foreach (Renderer renderer in renderers)
+        // Учитываем и рендеры, и коллайдеры: у части зданий невидимые
+        // коллайдеры выше/шире моделей, и по одним рендерам их можно было
+        // поставить друг на друга.
+        foreach (Renderer renderer in go.GetComponentsInChildren<Renderer>(true))
         {
             if (renderer == null) continue;
+
             if (!hasBounds)
             {
                 result = renderer.bounds;
@@ -662,12 +673,10 @@ public class BuildManager : MonoBehaviour
             }
         }
 
-        if (hasBounds) return result;
-
-        Collider[] colliders = go.GetComponentsInChildren<Collider>(true);
-        foreach (Collider collider in colliders)
+        foreach (Collider collider in go.GetComponentsInChildren<Collider>(true))
         {
             if (collider == null || !collider.enabled) continue;
+
             if (!hasBounds)
             {
                 result = collider.bounds;
@@ -681,6 +690,41 @@ public class BuildManager : MonoBehaviour
 
         return result;
     }
+
+    // ==========================================================
+    // Проверки для Play Mode автотестов
+    // ==========================================================
+
+#if UNITY_EDITOR
+    public int PlacedBuildingCountForTests => placedBuildings.Count;
+
+    public Bounds CalculateBoundsForTests(GameObject go)
+    {
+        return CalculateBounds(go);
+    }
+
+    public bool IsPositionFreeForTests(Bounds bounds, Vector3 position)
+    {
+        return IsPositionFree(bounds, position);
+    }
+
+    public void RegisterBuildingForTests(GameObject building)
+    {
+        if (building == null) return;
+
+        placedBuildings.Add(new PlacedBuilding
+        {
+            Transform = building.transform,
+            Bounds = CalculateBounds(building)
+        });
+    }
+
+    public void UnregisterBuildingForTests(GameObject building)
+    {
+        if (building == null) return;
+        placedBuildings.RemoveAll(record => record.Transform == building.transform);
+    }
+#endif
 
     // Совместимость с внешними скриптами
     public GameObject GetBuildingToBuild() => GetPrefab(currentType);
