@@ -70,7 +70,41 @@ public class EnemyHealth : MonoBehaviour
     /// <summary>Событие смерти любого зомби: используется метательными ножами для пополнения.</summary>
     public static event System.Action<EnemyHealth> AnyZombieKilled;
 
+    private static readonly List<EnemyHealth> activeEnemies = new List<EnemyHealth>();
+    /// <summary>Все живые (и ещё не убранные из реестра) зомби в сцене.</summary>
+    public static IReadOnlyList<EnemyHealth> ActiveEnemies => activeEnemies;
+
     private Coroutine bleedRoutine;
+    private Coroutine burnRoutine;
+
+    private float frozenUntil;
+    private float slowUntil;
+    private float slowPercent;
+    private bool freezeTintApplied;
+    private readonly List<Renderer> frozenRenderers = new List<Renderer>();
+    private readonly List<MaterialPropertyBlock> frozenBlocks = new List<MaterialPropertyBlock>();
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+
+    /// <summary>Зомби заморожен и не может двигаться/атаковать.</summary>
+    public bool IsFrozen => Time.time < frozenUntil;
+
+    /// <summary>Зомби замедлен шипами (0..1, доля снижения скорости).</summary>
+    public bool IsSlowed => Time.time < slowUntil && slowPercent > 0f;
+    public float SlowPercent => IsSlowed ? slowPercent : 0f;
+
+    /// <summary>Оглушён ли зомби ударом (для связки с молотом).</summary>
+    public bool IsStunned => zombieAI != null && zombieAI.IsStunned;
+
+    /// <summary>Атакует ли зомби постройку (для связки с луком).</summary>
+    public bool IsTargetingBuilding => zombieAI != null && zombieAI.IsTargetingBuilding;
+
+    public BuildingHealth TargetBuilding => zombieAI != null ? zombieAI.TargetBuilding : null;
+
+    private static GameBalanceConfig Config => GameBalanceConfig.Load();
+
+    /// <summary>Горит ли зомби от огненного урона.</summary>
+    public bool IsBurning => burnRoutine != null;
 
     /// <summary>Точка прицеливания/попадания — грудь зомби с учётом масштаба босса.</summary>
     public Vector3 AimPoint => transform.position + Vector3.up * (1.0f * Mathf.Max(1f, transform.localScale.y));
@@ -81,6 +115,8 @@ public class EnemyHealth : MonoBehaviour
         {
             currentHealth = maxHealth;
         }
+
+        if (!activeEnemies.Contains(this)) activeEnemies.Add(this);
 
         animator = GetComponent<Animator>();
         mainCollider = GetComponent<Collider>();
@@ -98,6 +134,26 @@ public class EnemyHealth : MonoBehaviour
         }
 
         SetRagdollKinematic(true);
+    }
+
+    private void Update()
+    {
+        // Снимаем синий оттенок, когда заморозка закончилась.
+        if (freezeTintApplied && Time.time >= frozenUntil)
+        {
+            ClearFreezeTint();
+        }
+
+        if (slowPercent > 0f && Time.time >= slowUntil)
+        {
+            slowPercent = 0f;
+            if (zombieAI != null) zombieAI.OnSlowChanged();
+        }
+    }
+
+    private void OnDestroy()
+    {
+        activeEnemies.Remove(this);
     }
 
     private void CacheAnimatorParameters()
@@ -152,6 +208,8 @@ public class EnemyHealth : MonoBehaviour
 
             // Разные приоритеты обхода не дают толпе слипаться в одну линию.
             navAgent.avoidancePriority = boss ? 20 : UnityEngine.Random.Range(30, 71);
+
+            if (ai != null) ai.NotifyBaseSpeedChanged();
         }
 
         if (boss)
@@ -287,6 +345,12 @@ public class EnemyHealth : MonoBehaviour
             StartBleed(amount * 0.30f, 6, 3f);
         }
 
+        // Огненное оружие поджигает цель: 35% прошедшего урона пятью тиками.
+        if (info.type == DamageType.Fire && !info.isDot)
+        {
+            ApplyBurn(amount * 0.35f, 5, 3f);
+        }
+
         if (animator != null && hasHitParam)
         {
             animator.SetTrigger(HitHash);
@@ -305,6 +369,19 @@ public class EnemyHealth : MonoBehaviour
         goldMultiplier = Mathf.Max(0.1f, value);
     }
 
+    /// <summary>Замедляет зомби (шипы): percent — доля снижения скорости, duration — секунды.</summary>
+    public void ApplySlow(float percent, float duration)
+    {
+        if (IsDead || isDying || duration <= 0f) return;
+
+        float clamped = Mathf.Clamp(percent, 0f, 0.9f);
+        if (clamped <= 0f) return;
+
+        slowUntil = Mathf.Max(slowUntil, Time.time + duration);
+        slowPercent = Mathf.Max(IsSlowed ? slowPercent : 0f, clamped);
+        if (zombieAI != null) zombieAI.OnSlowChanged();
+    }
+
     private void StartBleed(float totalDamage, int ticks, float duration)
     {
         if (totalDamage <= 0.5f || ticks <= 0) return;
@@ -315,6 +392,40 @@ public class EnemyHealth : MonoBehaviour
         }
 
         bleedRoutine = StartCoroutine(BleedRoutine(totalDamage / ticks, ticks, duration / ticks));
+    }
+
+    /// <summary>
+    /// Поджигает зомби. Повторное попадание обновляет горение, а не суммирует его.
+    /// Урон огня идёт мимо щита и брони, как и кровотечение.
+    /// </summary>
+    public void ApplyBurn(float totalDamage, int ticks, float duration)
+    {
+        if (IsDead || isDying || totalDamage <= 0.5f || ticks <= 0 || duration <= 0f) return;
+
+        if (burnRoutine != null)
+        {
+            StopCoroutine(burnRoutine);
+        }
+
+        burnRoutine = StartCoroutine(BurnRoutine(totalDamage / ticks, ticks, duration / ticks));
+    }
+
+    /// <summary>
+    /// Замораживает зомби: он замирает, а модель на время покрывается синим оттенком.
+    /// Повторная заморозка продлевает действие.
+    /// </summary>
+    public void Freeze(float duration)
+    {
+        if (IsDead || isDying || duration <= 0f) return;
+
+        frozenUntil = Mathf.Max(frozenUntil, Time.time + duration);
+
+        if (zombieAI != null)
+        {
+            zombieAI.Stun(duration);
+        }
+
+        ApplyFreezeTint();
     }
 
     private IEnumerator BleedRoutine(float damagePerTick, int ticks, float interval)
@@ -338,6 +449,73 @@ public class EnemyHealth : MonoBehaviour
         bleedRoutine = null;
     }
 
+    private IEnumerator BurnRoutine(float damagePerTick, int ticks, float interval)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            yield return new WaitForSeconds(interval);
+
+            if (IsDead || isDying) yield break;
+
+            TakeDamage(new DamageInfo
+            {
+                amount = damagePerTick,
+                type = DamageType.Fire,
+                point = AimPoint,
+                direction = Vector3.up,
+                isDot = true
+            });
+        }
+
+        burnRoutine = null;
+    }
+
+    private void ApplyFreezeTint()
+    {
+        if (freezeTintApplied) return;
+        freezeTintApplied = true;
+
+        frozenRenderers.Clear();
+        frozenBlocks.Clear();
+
+        Color freezeColor = new Color(0.45f, 0.78f, 1f);
+
+        foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+        {
+            if (renderer == null) continue;
+
+            MaterialPropertyBlock original = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(original);
+
+            MaterialPropertyBlock frozen = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(frozen);
+            frozen.SetColor(BaseColorId, freezeColor);
+            frozen.SetColor(ColorId, freezeColor);
+            renderer.SetPropertyBlock(frozen);
+
+            frozenRenderers.Add(renderer);
+            frozenBlocks.Add(original);
+        }
+    }
+
+    private void ClearFreezeTint()
+    {
+        if (!freezeTintApplied) return;
+        freezeTintApplied = false;
+
+        for (int i = 0; i < frozenRenderers.Count; i++)
+        {
+            Renderer renderer = frozenRenderers[i];
+            if (renderer != null)
+            {
+                renderer.SetPropertyBlock(frozenBlocks[i]);
+            }
+        }
+
+        frozenRenderers.Clear();
+        frozenBlocks.Clear();
+    }
+
     private void Die()
     {
         if (isDying) return;
@@ -347,6 +525,17 @@ public class EnemyHealth : MonoBehaviour
         {
             StopCoroutine(bleedRoutine);
             bleedRoutine = null;
+        }
+
+        if (burnRoutine != null)
+        {
+            StopCoroutine(burnRoutine);
+            burnRoutine = null;
+        }
+
+        if (freezeTintApplied)
+        {
+            ClearFreezeTint();
         }
 
         Debug.Log($"[Zombie] {gameObject.name} уничтожен!");
@@ -362,14 +551,18 @@ public class EnemyHealth : MonoBehaviour
 
         AnyZombieKilled?.Invoke(this);
 
+        activeEnemies.Remove(this);
+
         if (EconomyManager.Instance != null)
         {
-            int randomGold = Random.Range(minGoldReward, maxGoldReward + 1);
-            if (IsBoss) randomGold *= 8;
-            randomGold = Mathf.Max(1, Mathf.RoundToInt(randomGold * goldMultiplier));
-            randomGold = Mathf.Max(1, Mathf.RoundToInt(randomGold * UpgradeSystem.GoldMultiplier));
+            GameBalanceConfig config = Config;
+            int minGold = config.killGoldMin > 0 ? config.killGoldMin : minGoldReward;
+            int maxGold = config.killGoldMax >= minGold ? config.killGoldMax : Mathf.Max(minGold, maxGoldReward);
+            int baseGold = Random.Range(minGold, maxGold + 1);
+            baseGold = Mathf.Max(1, Mathf.RoundToInt(baseGold * goldMultiplier));
 
-            EconomyManager.Instance.AddResource("gold", randomGold);
+            // Золото только за убийства: босс, серия убийств и множитель улучшений учитываются внутри.
+            EconomyManager.Instance.AwardKillGold(baseGold, IsBoss);
         }
 
         // Бомбер взрывается уже после смерти: корутина живёт на отдельном компоненте.

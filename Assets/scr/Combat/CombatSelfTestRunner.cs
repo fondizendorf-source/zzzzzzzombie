@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 /// Play Mode автотест боевой прогрессии. Запускается из редактора через
 /// CombatSelfTestLauncher, пишет отчёт в Logs/combat_selftest.txt и завершает batch.
 /// </summary>
-public class CombatSelfTestRunner : MonoBehaviour
+public partial class CombatSelfTestRunner : MonoBehaviour
 {
     public static int PassCount { get; private set; }
     public static int FailCount { get; private set; }
@@ -81,9 +81,27 @@ public class CombatSelfTestRunner : MonoBehaviour
         yield return TestAttackEvents();
         yield return TestThrowingKnives();
         yield return TestKnifeDrops();
+        yield return TestBow();
+        yield return TestBuffs();
+        yield return TestDualWieldBowAndVisuals();
         yield return TestBuildingPlacement();
         yield return CaptureCombatScreenshots();
         yield return TestHudAfterReload();
+
+        BeginIntegrationSuite();
+        yield return TestEconomyIntegration();
+        yield return TestStorageIntegration();
+        yield return TestProductionIntegration();
+        yield return TestBuildingsIntegration();
+        yield return TestTurretsIntegration();
+        yield return TestUpgradeCardsIntegration();
+        yield return TestSynergiesIntegration();
+        yield return TestHudIntegration();
+        yield return TestLocalizationIntegration();
+        yield return TestZombieBuildingBehavior();
+        yield return TestWaveProgressionIntegration();
+        yield return TestMobileControlsIntegration();
+        yield return EndIntegrationSuite();
 
         Finish();
     }
@@ -116,10 +134,10 @@ public class CombatSelfTestRunner : MonoBehaviour
     {
         WeaponSystem.WeaponDefinition[] defs = weapons.Weapons;
 
-        Check("four weapons", defs != null && defs.Length == 4,
+        Check("five weapons", defs != null && defs.Length == 5,
             "count=" + (defs != null ? defs.Length : 0));
 
-        if (defs == null || defs.Length < 4) return;
+        if (defs == null || defs.Length < 5) return;
 
         Check("sword: slashing, 3 targets",
             defs[0].damageType == DamageType.Slashing && defs[0].maxTargets == 3,
@@ -141,6 +159,17 @@ public class CombatSelfTestRunner : MonoBehaviour
         Check("hammer model enlarged",
             defs[3].gripLocalScale.x >= 1.5f && defs[3].gripLocalScale.z >= 1.5f,
             defs[3].gripLocalScale.ToString());
+
+        Check("bow: procedural ranged piercing weapon",
+            defs[4].modelKind == WeaponSystem.WeaponModelKind.ProceduralBow &&
+            defs[4].ranged && defs[4].damageType == DamageType.Piercing &&
+            defs[4].projectilesPerShot >= 1,
+            $"kind={defs[4].modelKind}, ranged={defs[4].ranged}, " +
+            $"type={DamageTypeInfo.Name(defs[4].damageType)}, shots={defs[4].projectilesPerShot}");
+
+        Check("bow uses dedicated attack style",
+            defs[4].attackStyle == PlayerAnimation.AttackStyle.Bow,
+            defs[4].attackStyle.ToString());
 
         Check("weapon can be selected before first wave", weapons.CanSelectWeapon);
 
@@ -167,8 +196,8 @@ public class CombatSelfTestRunner : MonoBehaviour
         }
 
         Check("all weapons have 3-step combos", combosValid);
-        Check("all weapons have unique roles", rolesValid && roleNames.Count == 4 &&
-            new HashSet<string>(roleNames).Count == 4,
+        Check("all weapons have unique roles", rolesValid && roleNames.Count == 5 &&
+            new HashSet<string>(roleNames).Count == 5,
             string.Join(", ", roleNames));
 
         Check("greatsword pierces armor", defs[1].armorPierce >= 0.5f,
@@ -1043,6 +1072,618 @@ public class CombatSelfTestRunner : MonoBehaviour
     }
 
     // ---------------------------------------------------------------
+    //  Лук и стрелы
+    // ---------------------------------------------------------------
+
+    private IEnumerator TestBow()
+    {
+        PlayerBuffs buffs = PlayerBuffs.Instance;
+        if (buffs != null) buffs.ClearBuff();
+
+        DestroyArrows();
+        yield return null;
+
+        EnsureWeapon(4);
+        yield return null;
+
+        Check("bow can be selected", weapons.CurrentIndex == 4,
+            "index=" + weapons.CurrentIndex);
+
+        GameObject model = weapons.CurrentModel;
+        GameObject quiver = weapons.CurrentQuiver;
+
+        Check("bow model built procedurally",
+            model != null &&
+            model.name.StartsWith("Weapon_", StringComparison.Ordinal) &&
+            model.GetComponent<ProceduralBowAim>() != null,
+            model != null ? model.name : "null");
+
+        Check("bow has a muzzle",
+            model != null && model.transform.Find("Muzzle") != null && melee.muzzle != null,
+            melee.muzzle != null ? melee.muzzle.name : "null");
+
+        Check("quiver attached to back",
+            quiver != null && quiver.GetComponent<QuiverAttachment>() != null,
+            quiver != null ? quiver.name : "null");
+
+        Check("bow is ranged and piercing",
+            melee.ranged && melee.projectilesPerShot == 1 &&
+            melee.EffectiveDamageType == DamageType.Piercing,
+            $"ranged={melee.ranged}, shots={melee.projectilesPerShot}, " +
+            $"type={DamageTypeInfo.Name(melee.EffectiveDamageType)}");
+
+        int arrowsBefore = CountArrows();
+
+        melee.PrepareAttack(null, 0, false, 1f,
+            weapons.CurrentArmorPierce, weapons.CurrentShieldPierce);
+        melee.StartAttackWindow();
+        yield return null;
+
+        PlayerArrow[] arrows = FindObjectsByType<PlayerArrow>(FindObjectsSortMode.None);
+        PlayerArrow fired = arrows != null && arrows.Length > 0 ? arrows[0] : null;
+
+        Check("bow fires an arrow", CountArrows() > arrowsBefore,
+            "arrows=" + CountArrows());
+
+        Check("arrow carries bow stats",
+            fired != null && fired.Damage >= 80f &&
+            fired.ArrowDamageType == DamageType.Piercing &&
+            fired.ArmorPierce >= 0.24f && fired.ShieldPierce >= 0.49f,
+            fired != null
+                ? $"damage={fired.Damage:0.0}, type={DamageTypeInfo.Name(fired.ArrowDamageType)}, " +
+                  $"armor={fired.ArmorPierce:0.00}, shield={fired.ShieldPierce:0.00}"
+                : "null");
+
+        melee.EndAttackWindow();
+        DestroyArrows();
+        yield return null;
+
+        // Нажатие только натягивает лук: стрела не должна вылетать до отпускания.
+        int heldArrowsBefore = CountArrows();
+        melee.PrepareAttack(null, 0, false, 1f,
+            weapons.CurrentArmorPierce, weapons.CurrentShieldPierce);
+        melee.BeginRangedAttack();
+        yield return new WaitForSecondsRealtime(0.65f);
+
+        Check("bow holds arrow until release", CountArrows() == heldArrowsBefore,
+            "arrows=" + CountArrows());
+
+        melee.ReleaseRangedAttack();
+        yield return null;
+
+        Check("bow fires on release", CountArrows() > heldArrowsBefore,
+            "arrows=" + CountArrows());
+
+        melee.CancelRangedAttack();
+        DestroyArrows();
+        yield return null;
+
+        // Стрела должна реально попасть по зомби и нанести урон.
+        EnemyHealth target = SpawnZombie(500f, false,
+            GroundAt(player.transform.position + FlatForward() * 6f), true);
+        yield return null;
+
+        if (target != null)
+        {
+            float healthBefore = target.CurrentHealth;
+            Vector3 origin = player.transform.position + Vector3.up * 1.4f;
+            Vector3 direction = (target.AimPoint - origin).normalized;
+
+            PlayerArrow.Spawn(origin, direction, 100f, DamageType.Piercing, 60f, 4f, 0f,
+                false, false, 0f, 0.25f, 0.5f);
+
+            yield return new WaitForSecondsRealtime(0.35f);
+
+            Check("arrow hits a zombie",
+                target != null && target.CurrentHealth < healthBefore,
+                target != null
+                    ? $"hp={target.CurrentHealth:0.0}/{healthBefore:0.0}"
+                    : "target lost");
+        }
+        else
+        {
+            Check("arrow hits a zombie", false, "zombie not spawned");
+        }
+
+        DestroyArrows();
+        ClearZombies();
+        yield return null;
+    }
+
+    private static int CountArrows()
+    {
+        PlayerArrow[] arrows = FindObjectsByType<PlayerArrow>(FindObjectsSortMode.None);
+        return arrows != null ? arrows.Length : 0;
+    }
+
+    private static void DestroyArrows()
+    {
+        PlayerArrow[] arrows = FindObjectsByType<PlayerArrow>(FindObjectsSortMode.None);
+        foreach (PlayerArrow arrow in arrows)
+        {
+            if (arrow != null) Destroy(arrow.gameObject);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    //  Баффы
+    // ---------------------------------------------------------------
+
+    private IEnumerator TestBuffs()
+    {
+        PlayerBuffs buffs = PlayerBuffs.Instance;
+        if (buffs == null)
+        {
+            player.AddComponent<PlayerBuffs>();
+            yield return null;
+            buffs = PlayerBuffs.Instance;
+        }
+
+        Check("player buffs attached",
+            buffs != null && buffs == player.GetComponent<PlayerBuffs>());
+
+        if (buffs == null) yield break;
+
+        buffs.ClearBuff();
+        playerHealth.Heal(999);
+        EnsureWeapon(0);
+        yield return null;
+
+        float baseCooldown = weapons.CurrentAttackCooldown;
+        float baseDamage = melee.damage;
+        int baseTargets = melee.maxTargets;
+
+        buffs.ApplyBuff(BuffType.DualWield);
+        yield return null;
+
+        BuffHUD hud = FindFirstObjectByType<BuffHUD>();
+
+        Check("dual wield activates", buffs.DualWieldActive && buffs.HasBuff,
+            $"type={buffs.ActiveType}, time={buffs.RemainingTime:0.0}");
+        Check("dual wield speeds up attacks",
+            weapons.CurrentAttackCooldown < baseCooldown * 0.8f,
+            $"{baseCooldown:0.000} -> {weapons.CurrentAttackCooldown:0.000}");
+        Check("dual wield keeps base hit damage",
+            Mathf.Abs(melee.damage - baseDamage) < 0.01f,
+            $"{baseDamage:0.0} -> {melee.damage:0.0}");
+        Check("dual wield doubles total damage",
+            Mathf.Abs(weapons.GetEffectiveDamage(weapons.CurrentIndex) - baseDamage * 2f) < 0.1f,
+            $"HUD={weapons.GetEffectiveDamage(weapons.CurrentIndex):0.0}, " +
+            $"expected={baseDamage * 2f:0.0}");
+        Check("dual wield adds targets", melee.maxTargets == baseTargets + 2,
+            $"{baseTargets} -> {melee.maxTargets}");
+        Check("dual wield shows second blade",
+            player.GetComponentInChildren<DualWieldVisual>(true) != null);
+
+        MeleeWeapon offhand = weapons.OffhandMeleeWeapon;
+        Check("dual wield creates second damage zone",
+            offhand != null && offhand != melee && offhand.secondaryZone &&
+            Mathf.Abs(offhand.damage - melee.damage) < 0.01f,
+            offhand != null ? $"damage={offhand.damage:0.0}" : "no zone");
+        Check("dual wield uses dedicated animation",
+            weapons.IsUsingDualWieldAnimation,
+            "controller=" + (weapons.IsUsingDualWieldAnimation ? "dual" : "fallback"));
+
+        // Обе зоны должны реально ударить цель: суммарно ровно x2 урона.
+        ClearZombies();
+        yield return null;
+
+        EnemyHealth dualTarget = SpawnZombie(1000f, false,
+            GroundAt(player.transform.position + FlatForward() * 1.35f), true);
+        yield return null;
+
+        float dualHealthBefore = dualTarget != null ? dualTarget.CurrentHealth : 0f;
+
+        if (dualTarget != null && offhand != null)
+        {
+            melee.PrepareAttack(null, 0, false, 1f, 0f, 0f);
+            offhand.PrepareAttack(null, 0, false, 1f, 0f, 0f);
+            melee.StartAttackWindow();
+            offhand.StartAttackWindow();
+            yield return null;
+            melee.EndAttackWindow();
+            offhand.EndAttackWindow();
+        }
+
+        float dualDealt = dualTarget != null ? dualHealthBefore - dualTarget.CurrentHealth : 0f;
+        Check("dual wield two zones deal double damage",
+            dualTarget != null && dualDealt >= melee.damage * 1.9f,
+            $"{dualDealt:0.0} / {melee.damage * 2f:0.0}");
+
+        ClearZombies();
+        yield return null;
+
+        Check("buff spawns aura",
+            player.GetComponentInChildren<BuffAuraVisual>(true) != null);
+        Check("buff HUD shows active buff",
+            hud != null && hud.IsPanelVisible,
+            hud != null ? "visible=" + hud.IsPanelVisible : "no HUD");
+
+        buffs.ClearBuff();
+        yield return null;
+
+        Check("buff clear restores weapon",
+            Mathf.Abs(melee.damage - baseDamage) < 0.01f &&
+            Mathf.Abs(weapons.CurrentAttackCooldown - baseCooldown) < 0.001f &&
+            melee.maxTargets == baseTargets,
+            $"damage={melee.damage:0.0}, cooldown={weapons.CurrentAttackCooldown:0.000}, " +
+            $"targets={melee.maxTargets}");
+        Check("buff clear removes aura",
+            player.GetComponentInChildren<BuffAuraVisual>(true) == null);
+        Check("buff HUD hides after clear", hud == null || !hud.IsPanelVisible);
+
+        // Бессмертие: урон не проходит, пока бафф активен.
+        if (playerHealth.IsInvulnerable)
+        {
+            yield return new WaitForSecondsRealtime(3.2f);
+        }
+
+        int healthBefore = playerHealth.CurrentHealth;
+        buffs.ApplyBuff(BuffType.Immortality);
+        yield return null;
+        playerHealth.TakeDamage(25);
+        yield return null;
+
+        Check("immortality blocks damage",
+            playerHealth.CurrentHealth == healthBefore && !playerHealth.IsDead,
+            $"{healthBefore} -> {playerHealth.CurrentHealth}, " +
+            $"invuln={playerHealth.IsInvulnerable}");
+
+        buffs.ClearBuff();
+        yield return null;
+
+        // Огненное оружие: удар поджигает цель и светится.
+        EnemyHealth fireTarget = SpawnZombie(1000f, false,
+            GroundAt(player.transform.position + FlatForward() * 1.6f), true);
+        yield return null;
+
+        buffs.ApplyBuff(BuffType.Fire);
+        yield return null;
+
+        Check("fire buff changes damage type to fire",
+            melee.EffectiveDamageType == DamageType.Fire,
+            DamageTypeInfo.Name(melee.EffectiveDamageType));
+        Check("fire buff lights up the weapon",
+            player.GetComponentInChildren<WeaponBuffVisual>(true) != null);
+
+        melee.PrepareAttack(null, 0, false, 1f, 0f, 0f);
+        melee.StartAttackWindow();
+        yield return null;
+        melee.EndAttackWindow();
+
+        Check("fire weapon burns the zombie",
+            fireTarget != null && fireTarget.IsBurning,
+            fireTarget != null ? "burning=" + fireTarget.IsBurning : "target lost");
+
+        buffs.ClearBuff();
+        ClearZombies();
+        yield return null;
+
+        // Заморозка: все зомби замирают, попадание продлевает лёд.
+        EnemyHealth frostTarget = SpawnZombie(1000f, false,
+            GroundAt(player.transform.position + FlatForward() * 2.2f), true);
+        yield return null;
+
+        buffs.ApplyBuff(BuffType.Frost);
+        yield return null;
+
+        Check("frost buff freezes enemies",
+            frostTarget != null && frostTarget.IsFrozen,
+            frostTarget != null ? "frozen=" + frostTarget.IsFrozen : "target lost");
+        Check("frost buff lights up the weapon",
+            player.GetComponentInChildren<WeaponBuffVisual>(true) != null);
+
+        buffs.ClearBuff();
+        ClearZombies();
+        yield return null;
+
+        // Подбор баффа: вращающееся пламя с источником света.
+        Vector3 pickupPoint = GroundAt(player.transform.position + FlatForward() * 10f);
+        BuffPickup pickup = BuffPickup.Spawn(pickupPoint, BuffType.Immortality);
+        yield return null;
+
+        Check("buff pickup spawns as glowing flame",
+            pickup != null && pickup.Type == BuffType.Immortality &&
+            pickup.GetComponentInChildren<Light>(true) != null,
+            pickup != null ? pickup.Type.ToString() : "null");
+
+        Transform visual = pickup != null ? pickup.transform.Find("Visual") : null;
+        float spinBefore = visual != null ? visual.eulerAngles.y : 0f;
+
+        yield return new WaitForSecondsRealtime(0.25f);
+
+        Check("buff pickup rotates",
+            visual != null &&
+            Mathf.Abs(Mathf.DeltaAngle(spinBefore, visual.eulerAngles.y)) > 1f,
+            visual != null ? "y=" + visual.eulerAngles.y.ToString("0.0") : "no visual");
+
+        bool collected = pickup != null && pickup.Collect();
+        yield return null;
+
+        Check("buff pickup applies its buff",
+            collected && buffs.ActiveType == BuffType.Immortality && buffs.IsImmortal,
+            collected ? buffs.ActiveType.ToString() : "collect failed");
+
+        buffs.ClearBuff();
+
+        // Система выпадения: редкость, правила и принудительный дроп.
+        BuffDropSystem drops = player.GetComponent<BuffDropSystem>();
+        if (drops == null) drops = player.AddComponent<BuffDropSystem>();
+        yield return null;
+
+        Check("buff drop system attached", drops != null);
+        Check("buff drops are rare",
+            drops != null &&
+            Mathf.Abs(drops.dropChance - 0.02f) < 0.0001f &&
+            Mathf.Abs(drops.bossDropChance - 0.5f) < 0.0001f,
+            drops != null
+                ? $"normal={drops.dropChance:0.00}, boss={drops.bossDropChance:0.00}"
+                : "null");
+        Check("buff drop rules limit frequency",
+            drops != null && drops.minWave >= 2 && drops.minWavesBetweenDrops >= 2 &&
+            drops.pityWaves >= 4 && drops.maxPickups == 1,
+            drops != null
+                ? $"wave>={drops.minWave}, gap={drops.minWavesBetweenDrops}, " +
+                  $"pity={drops.pityWaves}, max={drops.maxPickups}"
+                : "null");
+
+        HashSet<BuffType> rolled = new HashSet<BuffType>();
+        for (int i = 0; i < 64; i++) rolled.Add(PlayerBuffs.RandomType());
+
+        Check("buffs are random among four types",
+            rolled.Count >= 3 && !rolled.Contains(BuffType.None),
+            "types=" + rolled.Count);
+
+        EnemyHealth dropTarget = SpawnZombie(1000f, false,
+            GroundAt(player.transform.position + FlatForward() * 5f), true);
+        yield return null;
+
+        BuffPickup dropped = drops != null && dropTarget != null
+            ? drops.DropFrom(dropTarget, BuffType.Fire)
+            : null;
+
+        Check("forced buff drop spawns pickup",
+            dropped != null && dropped.Type == BuffType.Fire,
+            dropped != null ? dropped.Type.ToString() : "null");
+
+        if (dropped != null) Destroy(dropped.gameObject);
+        ClearZombies();
+        buffs.ClearBuff();
+        yield return null;
+    }
+
+    // ---------------------------------------------------------------
+    //  Двойное оружие: лук, длительность, визуал
+    // ---------------------------------------------------------------
+
+    private IEnumerator TestDualWieldBowAndVisuals()
+    {
+        PlayerBuffs buffs = PlayerBuffs.Instance;
+        if (buffs == null)
+        {
+            player.AddComponent<PlayerBuffs>();
+            yield return null;
+            buffs = PlayerBuffs.Instance;
+        }
+
+        Check("dual wield buff component available", buffs != null);
+        if (buffs == null) yield break;
+
+        buffs.ClearBuff();
+        ClearZombies();
+        DestroyArrows();
+        EnsureWeapon(0);
+        yield return null;
+
+        // Точные параметры баффа: 30 секунд, +35% скорости, x1 урон на руку.
+        Check("dual wield lasts 30 seconds",
+            Mathf.Abs(buffs.dualWieldDuration - 30f) < 0.001f &&
+            Mathf.Abs(buffs.GetDuration(BuffType.DualWield) - 30f) < 0.001f,
+            "duration=" + buffs.dualWieldDuration.ToString("0.0"));
+        Check("dual wield attack speed is 1.35x",
+            Mathf.Abs(buffs.dualWieldAttackSpeed - 1.35f) < 0.001f &&
+            Mathf.Abs(buffs.AttackSpeedMultiplier - 1f) < 0.001f,
+            "speed=" + buffs.dualWieldAttackSpeed.ToString("0.00"));
+        Check("dual wield per-hand damage multiplier is 1",
+            Mathf.Abs(buffs.dualWieldDamage - 1f) < 0.001f,
+            "damage=" + buffs.dualWieldDamage.ToString("0.00"));
+
+        float baseCooldown = weapons.CurrentAttackCooldown;
+        float baseDamage = melee.damage;
+
+        buffs.ApplyBuff(BuffType.DualWield);
+        yield return null;
+
+        Check("dual wield timer starts at 30 seconds",
+            buffs.DualWieldActive &&
+            Mathf.Abs(buffs.Duration - 30f) < 0.001f &&
+            buffs.RemainingTime > 29.5f && buffs.RemainingTime <= 30f,
+            $"duration={buffs.Duration:0.0}, remaining={buffs.RemainingTime:0.00}");
+        Check("dual wield speeds attacks by exactly 35%",
+            Mathf.Abs(buffs.AttackSpeedMultiplier - 1.35f) < 0.001f &&
+            Mathf.Abs(weapons.CurrentAttackCooldown - baseCooldown / 1.35f) < 0.001f,
+            $"mult={buffs.AttackSpeedMultiplier:0.00}, " +
+            $"cooldown={weapons.CurrentAttackCooldown:0.000} (base {baseCooldown:0.000})");
+        Check("dual wield keeps single-hand damage at 1x",
+            Mathf.Abs(buffs.DamageMultiplier - 1f) < 0.001f &&
+            Mathf.Abs(melee.damage - baseDamage) < 0.01f,
+            $"mult={buffs.DamageMultiplier:0.00}, damage={melee.damage:0.0}");
+
+        DualWieldPose pose = player.GetComponent<DualWieldPose>();
+        DualWieldVisual swordVisual = player.GetComponentInChildren<DualWieldVisual>(true);
+        Check("dual wield sword enables pose mirror",
+            pose != null && pose.IsActive,
+            pose != null ? "active=" + pose.IsActive : "no pose");
+        Check("dual wield second sword mirrors the main one",
+            swordVisual != null &&
+            swordVisual.gameObject != weapons.CurrentModel &&
+            swordVisual.mirrorWeapon &&
+            swordVisual.rightWeapon == weapons.CurrentModel.transform &&
+            swordVisual.hand != null,
+            swordVisual != null
+                ? $"name={swordVisual.name}, hand={(swordVisual.hand != null ? swordVisual.hand.name : "null")}"
+                : "no visual");
+
+        MeleeWeapon swordOffhand = weapons.OffhandMeleeWeapon;
+        Check("dual wield offhand damage zone lives on second sword",
+            swordOffhand != null && swordVisual != null &&
+            swordOffhand.transform.IsChildOf(swordVisual.transform),
+            swordOffhand != null ? swordOffhand.transform.parent.name : "no zone");
+
+        // Лук под тем же баффом: +1 стрела, вторая рука — только визуал.
+        EnsureWeapon(4);
+        yield return null;
+        yield return null;
+
+        float baseBowCooldown = weapons.CurrentWeapon != null
+            ? Mathf.Max(0.1f, weapons.CurrentWeapon.attackCooldown)
+            : weapons.CurrentAttackCooldown;
+        int baseBowShots = Mathf.Max(1, weapons.CurrentWeapon != null
+            ? weapons.CurrentWeapon.projectilesPerShot
+            : 1);
+
+        Check("dual wield bow adds one arrow",
+            weapons.CurrentIndex == 4 && melee.ranged &&
+            baseBowShots == 1 && melee.projectilesPerShot == 2,
+            $"base={baseBowShots}, shots={melee.projectilesPerShot}");
+        Check("dual wield bow has no offhand damage zone",
+            weapons.OffhandMeleeWeapon == null,
+            weapons.OffhandMeleeWeapon != null ? "zone present" : "null");
+        Check("dual wield bow keeps bow animation",
+            !weapons.IsUsingDualWieldAnimation,
+            "controller=" + (weapons.IsUsingDualWieldAnimation ? "dual" : "bow"));
+        Check("dual wield bow disables melee pose mirror",
+            pose == null || !pose.IsActive,
+            pose != null ? "active=" + pose.IsActive : "no pose");
+        Check("dual wield bow keeps attack speed bonus",
+            Mathf.Abs(buffs.AttackSpeedMultiplier - 1.35f) < 0.001f &&
+            Mathf.Abs(weapons.CurrentAttackCooldown -
+                      baseBowCooldown / (UpgradeSystem.AttackSpeedMultiplier * 1.35f)) < 0.001f,
+            $"cooldown={weapons.CurrentAttackCooldown:0.000}, base={baseBowCooldown:0.000}");
+
+        DualWieldVisual bowVisual = player.GetComponentInChildren<DualWieldVisual>(true);
+        float bowSeparation = bowVisual != null && weapons.CurrentModel != null
+            ? Vector3.Distance(bowVisual.transform.position,
+                weapons.CurrentModel.transform.position)
+            : 0f;
+
+        Check("dual wield second bow is visual only",
+            bowVisual != null &&
+            bowVisual.gameObject != weapons.CurrentModel &&
+            bowVisual.gameObject.name.StartsWith("Offhand_", StringComparison.Ordinal) &&
+            bowVisual.GetComponentInChildren<MeleeWeapon>(true) == null &&
+            bowVisual.GetComponentInChildren<ProceduralBowAim>(true) == null &&
+            !bowVisual.mirrorWeapon &&
+            bowSeparation > 0.15f,
+            bowVisual != null
+                ? $"name={bowVisual.name}, gap={bowSeparation:0.00}"
+                : "no visual");
+
+        // Натяжение сохраняется, выстрел — по отпусканию, ровно 2 стрелы.
+        DestroyArrows();
+        yield return null;
+
+        int heldBefore = CountArrows();
+        float bowDamage = melee.damage;
+        melee.PrepareAttack(null, 0, false, 1f,
+            weapons.CurrentArmorPierce, weapons.CurrentShieldPierce);
+        melee.BeginRangedAttack();
+        yield return new WaitForSecondsRealtime(0.65f);
+
+        Check("dual wield bow holds draw until release",
+            melee.IsRangedDrawActive && CountArrows() == heldBefore,
+            $"draw={melee.IsRangedDrawActive}, arrows={CountArrows()}");
+
+        melee.ReleaseRangedAttack();
+        yield return null;
+
+        PlayerArrow[] arrows = FindObjectsByType<PlayerArrow>(FindObjectsSortMode.None);
+        int fired = (arrows != null ? arrows.Length : 0) - heldBefore;
+
+        Check("dual wield bow fires two arrows on release",
+            fired == 2,
+            "arrows=" + fired);
+
+        bool singleHandArrows = arrows != null && arrows.Length == 2;
+        if (singleHandArrows)
+        {
+            for (int i = 0; i < arrows.Length; i++)
+            {
+                if (arrows[i] == null ||
+                    Mathf.Abs(arrows[i].Damage - bowDamage) > 1f)
+                {
+                    singleHandArrows = false;
+                    break;
+                }
+            }
+        }
+
+        Check("dual wield bow arrows keep single-hand damage",
+            singleHandArrows,
+            arrows != null && arrows.Length > 0
+                ? $"damage={arrows[0].Damage:0.0}, expected={bowDamage:0.0}"
+                : "no arrows");
+
+        melee.CancelRangedAttack();
+        DestroyArrows();
+        yield return null;
+
+        // Скриншоты для визуальной проверки: покой, удар, лук.
+        EnsureWeapon(0);
+        animation.ResetForRevive();
+        ClearCombatFx();
+        yield return null;
+
+        Vector3 center = GroundAt(player.transform.position);
+        Vector3 face = FlatForward();
+        Vector3 right = Vector3.Cross(Vector3.up, face).normalized;
+
+        yield return CaptureFrom("dual_wield_idle",
+            center + Vector3.up * 1.05f,
+            center + face * 3.2f + Vector3.up * 1.55f,
+            38f);
+
+        SpawnArc(2, 1.35f, 70f, 1000f);
+        yield return null;
+
+        float hitStart = Time.time;
+        animation.TriggerCombo(weapons.AttackStyle, 0, false, 0.65f);
+        yield return WaitForMeleeHit(hitStart, 2f);
+        yield return new WaitForSecondsRealtime(0.04f);
+
+        yield return CaptureFrom("dual_wield_swing",
+            center + Vector3.up * 0.9f + face * 0.65f,
+            center + face * 0.4f + Vector3.up * 4.2f,
+            45f);
+
+        yield return new WaitForSecondsRealtime(0.35f);
+        animation.ResetForRevive();
+        ClearZombies();
+        ClearCombatFx();
+        yield return null;
+
+        EnsureWeapon(4);
+        yield return null;
+        animation.ResetForRevive();
+        ClearCombatFx();
+        yield return null;
+        yield return null;
+
+        yield return CaptureFrom("dual_wield_bow",
+            center + Vector3.up * 1.05f,
+            center + face * 3.4f + Vector3.up * 1.55f,
+            40f);
+
+        // Возвращаем сцену в исходное состояние для следующих тестов.
+        buffs.ClearBuff();
+        DestroyArrows();
+        ClearZombies();
+        EnsureWeapon(0);
+        animation.ResetForRevive();
+        yield return null;
+    }
+
+    // ---------------------------------------------------------------
     //  Постройки
     // ---------------------------------------------------------------
 
@@ -1053,8 +1694,8 @@ public class CombatSelfTestRunner : MonoBehaviour
 
         if (build == null) yield break;
 
-        GameObject prefab = build.GetPrefab(BuildManager.BuildingType.Farm);
-        Check("farm prefab assigned", prefab != null);
+        GameObject prefab = build.GetPrefab(BuildManager.BuildingType.StoneBarricade);
+        Check("stone barricade prefab assigned", prefab != null);
 
         if (prefab == null) yield break;
 
@@ -1068,6 +1709,14 @@ public class CombatSelfTestRunner : MonoBehaviour
             Quaternion.identity);
         testBuilding.name = "BuildPlacementTest";
         yield return null;
+
+        BuildingHealth placedHealth = testBuilding.GetComponentInChildren<BuildingHealth>();
+        Check("placed building carves navmesh",
+            placedHealth != null && placedHealth.NavObstacle != null &&
+            placedHealth.NavObstacle.enabled,
+            placedHealth != null && placedHealth.NavObstacle != null
+                ? "obstacle size=" + placedHealth.NavObstacle.size
+                : "missing");
 
         Bounds buildingBounds = build.CalculateBoundsForTests(testBuilding);
         build.RegisterBuildingForTests(testBuilding);
@@ -1097,6 +1746,61 @@ public class CombatSelfTestRunner : MonoBehaviour
         build.UnregisterBuildingForTests(testBuilding);
         Destroy(testBuilding);
         yield return null;
+
+        // Призрак не должен ни сталкиваться, ни влиять на навмеш до установки.
+        build.BeginPlacement(BuildManager.BuildingType.StoneBarricade);
+        yield return null;
+        yield return null;
+
+        GameObject ghost = build.GhostForTests;
+        Check("ghost building created", ghost != null);
+
+        if (ghost != null)
+        {
+            Collider[] ghostColliders = ghost.GetComponentsInChildren<Collider>(true);
+            bool anyEnabledCollider = false;
+            foreach (Collider collider in ghostColliders)
+            {
+                if (collider != null && collider.enabled) anyEnabledCollider = true;
+            }
+
+            Check("ghost has no active colliders", !anyEnabledCollider,
+                "colliders=" + ghostColliders.Length);
+
+            NavMeshObstacle[] ghostObstacles =
+                ghost.GetComponentsInChildren<NavMeshObstacle>(true);
+            Check("ghost has no navmesh obstacle", ghostObstacles.Length == 0,
+                "obstacles=" + ghostObstacles.Length);
+
+            Rigidbody[] ghostBodies = ghost.GetComponentsInChildren<Rigidbody>(true);
+            bool anyDetection = false;
+            foreach (Rigidbody body in ghostBodies)
+            {
+                if (body != null && body.detectCollisions) anyDetection = true;
+            }
+
+            Check("ghost rigidbodies ignore collisions",
+                ghostBodies.Length == 0 || !anyDetection,
+                "bodies=" + ghostBodies.Length);
+
+            BuildingHealth[] ghostHealth =
+                ghost.GetComponentsInChildren<BuildingHealth>(true);
+            bool anyEnabledHealth = false;
+            foreach (BuildingHealth health in ghostHealth)
+            {
+                if (health != null && health.enabled) anyEnabledHealth = true;
+            }
+
+            Check("ghost disables building logic",
+                ghostHealth.Length == 0 || !anyEnabledHealth,
+                "components=" + ghostHealth.Length);
+        }
+
+        build.CancelPlacement();
+        yield return null;
+
+        Check("ghost cancelled cleanly",
+            build.GhostForTests == null && !build.IsPlacing);
     }
 
     // ---------------------------------------------------------------
@@ -1555,6 +2259,9 @@ public class CombatSelfTestRunner : MonoBehaviour
         ThrowingKnifeHUD knifeHud = FindFirstObjectByType<ThrowingKnifeHUD>();
         WeaponHUD weaponHud = FindFirstObjectByType<WeaponHUD>();
         PlayerHealthHUD healthHud = FindFirstObjectByType<PlayerHealthHUD>();
+        BuffHUD buffHud = FindFirstObjectByType<BuffHUD>();
+        PlayerBuffs reloadedBuffs = player != null ? player.GetComponent<PlayerBuffs>() : null;
+        BuffDropSystem reloadedDrops = player != null ? player.GetComponent<BuffDropSystem>() : null;
 
         Check("player survives scene reload", player != null);
         Check("knife system survives scene reload", knives != null && knives.Knives == 6,
@@ -1563,8 +2270,12 @@ public class CombatSelfTestRunner : MonoBehaviour
             knifeHud != null && knifeHud.CountText == "6 / 10",
             knifeHud != null ? knifeHud.CountText : "null");
         Check("weapon HUD survives scene reload", weaponHud != null);
+        Check("buff HUD survives scene reload", buffHud != null);
+        Check("buff systems survive scene reload",
+            reloadedBuffs != null && reloadedDrops != null,
+            $"buffs={reloadedBuffs != null}, drops={reloadedDrops != null}");
         Check("weapons survive scene reload",
-            weapons != null && weapons.Weapons != null && weapons.Weapons.Length == 4);
+            weapons != null && weapons.Weapons != null && weapons.Weapons.Length == 5);
 
         string expectedHealth = playerHealth != null
             ? playerHealth.CurrentHealth + " / " + playerHealth.EffectiveMaxHealth

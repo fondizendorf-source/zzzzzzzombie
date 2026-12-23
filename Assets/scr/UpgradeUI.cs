@@ -2,15 +2,45 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using YandexGames;
 
 /// <summary>
-/// Награда между волнами: три карточки — ресурсы или одно из улучшений.
+/// Награда между волнами: три карточки из разных категорий —
+/// воин, инженер, экономика, выживание. Ресурсы в наградах не выдаются.
 /// Пока панель открыта, игра стоит на паузе, курсор свободен.
-/// Появляется автоматически после каждой отбитой волны.
+/// Дополнительно можно посмотреть rewarded-рекламу и бесплатно отремонтировать
+/// все постройки и вылечиться — без выдачи золота и ресурсов.
 /// </summary>
 public class UpgradeUI : MonoBehaviour
 {
     private const int CardCount = 3;
+
+    public const string CategoryWarrior = "ВОИН";
+    public const string CategoryEngineer = "ИНЖЕНЕР";
+    public const string CategoryEconomy = "ЭКОНОМИКА";
+    public const string CategorySurvival = "ВЫЖИВАНИЕ";
+
+    public static readonly string[] AllCategories =
+    {
+        CategoryWarrior, CategoryEngineer, CategoryEconomy, CategorySurvival
+    };
+
+    public static readonly string[] AllCardTitles =
+    {
+        "ТОЧНЫЙ УДАР",
+        "БЫСТРЫЙ ВЗМАХ",
+        "ШИРОКИЙ ЗАМАХ",
+        "Крепкие укрепления",
+        "Меткий расчёт",
+        "Экстренный ремонт",
+        "УСИЛЕННЫЕ БОЛТЫ",
+        "Броня для построек",
+        "Эффективное производство",
+        "МАРОДЁР",
+        "КРЕПКОЕ ТЕЛО",
+        "РЕГЕНЕРАЦИЯ",
+        "Стойкость"
+    };
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -27,12 +57,17 @@ public class UpgradeUI : MonoBehaviour
     private WaveManager waveManager;
     private bool subscribed;
     private bool isOpen;
+    private int currentWave;
 
     private Font uiFont;
     private GameObject root;
     private Text titleText;
     private Text subtitleText;
     private Text footerText;
+    private Button rewardedButton;
+    private Text rewardedLabel;
+    private bool rewardedBusy;
+    private bool rewardedClaimed;
 
     private readonly RewardOption[] shownOptions = new RewardOption[CardCount];
     private readonly Text[] cardTitles = new Text[CardCount];
@@ -45,9 +80,16 @@ public class UpgradeUI : MonoBehaviour
     private static readonly Color CardColor = new Color(0.11f, 0.12f, 0.16f, 1f);
     private static readonly Color GoldColor = new Color(0.92f, 0.72f, 0.25f);
     private static readonly Color UpgradeColor = new Color(0.38f, 0.74f, 0.95f);
+    private static readonly Color EngineerColor = new Color(0.9f, 0.62f, 0.34f);
     private static readonly Color HealthColor = new Color(0.45f, 0.85f, 0.5f);
 
     public static bool IsOpen => instance != null && instance.isOpen;
+
+    /// <summary>Все возможные названия карточек (для автотестов).</summary>
+    public static IReadOnlyList<string> AllCardTitlesForTests => AllCardTitles;
+
+    /// <summary>Все категории карточек (для автотестов).</summary>
+    public static IReadOnlyList<string> AllCategoriesForTests => AllCategories;
 
 #if UNITY_EDITOR
     /// <summary>Только для автоматических Play Mode проверок.</summary>
@@ -68,9 +110,28 @@ public class UpgradeUI : MonoBehaviour
     }
 
     /// <summary>Только для автоматических Play Mode проверок.</summary>
+    public string GetOptionDescriptionForTests(int index)
+    {
+        if (shownOptions[index] == null) return string.Empty;
+        return shownOptions[index].Description;
+    }
+
+    /// <summary>Только для автоматических Play Mode проверок.</summary>
     public void SelectOptionForTests(int index)
     {
         Select(index);
+    }
+
+    /// <summary>Только для автоматических Play Mode проверок.</summary>
+    public void OpenForTests(int wave)
+    {
+        Open(wave);
+    }
+
+    /// <summary>Только для автоматических Play Mode проверок.</summary>
+    public void CloseForTests()
+    {
+        Close();
     }
 #endif
 
@@ -97,6 +158,7 @@ public class UpgradeUI : MonoBehaviour
     private void Update()
     {
         BindWaveManager();
+        if (YandexAds.IsShowing) return;
     }
 
     private void BindWaveManager()
@@ -142,25 +204,33 @@ public class UpgradeUI : MonoBehaviour
     {
         if (root == null) Build();
 
-        shownOptions[0] = CreateResourceReward(wave);
-        List<RewardOption> pool = BuildUpgradePool();
-        Shuffle(pool);
+        currentWave = wave;
 
-        for (int i = 1; i < CardCount; i++)
+        // Три разные категории из четырёх, в каждой — случайная карточка.
+        List<string> categories = new List<string>(AllCategories);
+        Shuffle(categories);
+
+        for (int i = 0; i < CardCount; i++)
         {
-            shownOptions[i] = i - 1 < pool.Count ? pool[i - 1] : CreateResourceReward(wave);
+            string category = categories[i % categories.Count];
+            List<RewardOption> pool = BuildCategoryPool(category);
+            shownOptions[i] = pool[UnityEngine.Random.Range(0, pool.Count)];
         }
 
-        titleText.text = "ВОЛНА " + wave + " ОТБИТА";
-        subtitleText.text = wave % 10 == 0
-            ? "Выбери награду. После этого можно сменить оружие: F1–F4"
-            : "Выбери одну награду — ресурсы или улучшение";
+        titleText.text = Localization.T("ВОЛНА " + wave + " ОТБИТА");
+        subtitleText.text = Localization.T(wave % 10 == 0
+            ? (MobileBuild.IsMobile
+                ? "Выбери улучшение. После этого можно сменить оружие кнопкой «ОРУЖИЕ»"
+                : "Выбери улучшение. После этого можно сменить оружие: Z/X/C/V/F")
+            : "Выбери одно улучшение");
 
         for (int i = 0; i < CardCount; i++) RefreshCard(i);
 
-        footerText.text = "Улучшений за забег: " + UpgradeSystem.TotalUpgrades +
-                          "   •   Урон +" + Mathf.RoundToInt((UpgradeSystem.DamageMultiplier - 1f) * 100f) + "%" +
-                          "   •   Здоровье +" + UpgradeSystem.MaxHealthBonus;
+        footerText.text = Localization.T("Улучшений за забег: " + UpgradeSystem.TotalUpgrades +
+                                        "   •   Урон +" + Mathf.RoundToInt((UpgradeSystem.DamageMultiplier - 1f) * 100f) + "%" +
+                                        "   •   Здоровье +" + UpgradeSystem.MaxHealthBonus);
+
+        RefreshRewardedButton();
 
         root.SetActive(true);
         isOpen = true;
@@ -180,11 +250,11 @@ public class UpgradeUI : MonoBehaviour
     private void RefreshCard(int index)
     {
         RewardOption option = shownOptions[index];
-        cardTitles[index].text = option.Title;
+        cardTitles[index].text = Localization.T(option.Title);
         cardTitles[index].color = option.Tint;
-        cardDescriptions[index].text = option.Description;
+        cardDescriptions[index].text = Localization.T(option.Description);
         cardDescriptions[index].color = new Color(0.86f, 0.9f, 0.96f);
-        cardLevels[index].text = option.Kind;
+        cardLevels[index].text = Localization.T(option.Kind);
         cardLevels[index].color = new Color(option.Tint.r, option.Tint.g, option.Tint.b, 0.85f);
         cardBackgrounds[index].color = CardColor;
     }
@@ -197,6 +267,8 @@ public class UpgradeUI : MonoBehaviour
         if (option == null) return;
 
         option.Apply?.Invoke();
+        YandexGamesManager.NotifyUpgradeChosen(option.Title, currentWave);
+        YandexSaveSystem.SaveNow("upgrade_chosen");
         GameAudio.PlayUpgrade();
         ShowConfirmation(option);
     }
@@ -214,10 +286,102 @@ public class UpgradeUI : MonoBehaviour
         isOpen = false;
         if (root != null) root.SetActive(false);
         GameTime.Resume(this);
+        YandexSaveSystem.SaveNow("upgrade_close");
     }
 
     // ==========================================================
-    // Награды
+    // Бесплатный ремонт и лечение за рекламу (без ресурсов и золота)
+    // ==========================================================
+
+    /// <summary>Бесплатно чинит все постройки. Возвращает число отремонтированных.</summary>
+    public static int RepairAllBuildingsFree()
+    {
+        int repaired = 0;
+        IReadOnlyList<BuildingHealth> buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed) continue;
+            building.RepairFree();
+            repaired++;
+        }
+
+        return repaired;
+    }
+
+    /// <summary>Награда за рекламу: полный бесплатный ремонт построек и лечение игрока.</summary>
+    public static void ApplyFreeRepairAndHeal()
+    {
+        RepairAllBuildingsFree();
+
+        PlayerHealth player = FindFirstObjectByType<PlayerHealth>();
+        if (player != null && !player.IsDead)
+        {
+            player.Heal(player.EffectiveMaxHealth);
+        }
+    }
+
+    private void RefreshRewardedButton()
+    {
+        if (rewardedButton == null) return;
+
+        rewardedBusy = false;
+        rewardedClaimed = false;
+
+        YandexSettings settings = YandexGamesManager.Settings;
+        bool available = settings != null && settings.enableWaveBonus && YandexAds.IsRewardedAvailable;
+
+        rewardedButton.gameObject.SetActive(available);
+        rewardedButton.interactable = true;
+
+        if (rewardedLabel != null) rewardedLabel.text = Localization.T("РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ");
+    }
+
+    private void OnRewardedClicked()
+    {
+        if (rewardedBusy || rewardedClaimed) return;
+
+        rewardedBusy = true;
+        if (rewardedButton != null) rewardedButton.interactable = false;
+        if (rewardedLabel != null) rewardedLabel.text = Localization.T("Загружаем рекламу...");
+
+        bool started = YandexAds.TryShowRewarded("wave_bonus", OnRewarded, OnRewardedFailed);
+        if (!started) OnRewardedFailed("unavailable");
+    }
+
+    private void OnRewarded()
+    {
+        rewardedBusy = false;
+        rewardedClaimed = true;
+        YandexGamesManager.NotifyRewardedResult("wave_bonus", true);
+
+        ApplyFreeRepairAndHeal();
+
+        if (rewardedLabel != null) rewardedLabel.text = Localization.T("РЕМОНТ И ЛЕЧЕНИЕ ПОЛУЧЕНЫ");
+        GameAudio.PlayUpgrade();
+        YandexSaveSystem.SaveNow("wave_bonus", true);
+    }
+
+    private void OnRewardedFailed(string error)
+    {
+        rewardedBusy = false;
+        YandexGamesManager.NotifyRewardedResult("wave_bonus", false);
+        if (rewardedButton != null) rewardedButton.interactable = true;
+
+        if (rewardedLabel != null) rewardedLabel.text = Localization.T("РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ");
+
+        Debug.LogWarning("[UpgradeUI] Rewarded bonus failed: " + error);
+    }
+
+#if UNITY_EDITOR
+    public void ApplyRewardedForTests()
+    {
+        OnRewarded();
+    }
+#endif
+
+    // ==========================================================
+    // Карточки по категориям
     // ==========================================================
 
     private class RewardOption
@@ -229,122 +393,141 @@ public class UpgradeUI : MonoBehaviour
         public Action Apply;
     }
 
-    private RewardOption CreateResourceReward(int wave)
+    private static List<RewardOption> BuildCategoryPool(string category)
     {
-        int gold = 60 + wave * 20;
-        int food = 30 + wave * 8;
-        int wood = 30 + wave * 8;
-        int stone = 20 + wave * 6;
-
-        return new RewardOption
+        switch (category)
         {
-            Title = "ПРИПАСЫ",
-            Description = $"+{gold} золота\n+{food} еды\n+{wood} дерева\n+{stone} камня",
-            Kind = "РЕСУРСЫ",
-            Tint = GoldColor,
-            Apply = () =>
-            {
-                EconomyManager economy = EconomyManager.Instance;
-                if (economy == null) return;
+            case CategoryEngineer:
+                return new List<RewardOption>
+                {
+                    new RewardOption
+                    {
+                        Title = "Крепкие укрепления",
+                        Description = "Здоровье построек\n+20% и ремонт",
+                        Kind = CategoryEngineer,
+                        Tint = EngineerColor,
+                        Apply = () => UpgradeSystem.AddBuildingHealth(0.2f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "Меткий расчёт",
+                        Description = "Урон башен +20%\nСкорость стрельбы +8%",
+                        Kind = CategoryEngineer,
+                        Tint = EngineerColor,
+                        Apply = () =>
+                        {
+                            UpgradeSystem.AddTurretDamage(0.2f);
+                            UpgradeSystem.AddTurretFireRate(0.08f);
+                        }
+                    },
+                    new RewardOption
+                    {
+                        Title = "Экстренный ремонт",
+                        Description = "Ремонт дешевле на 20%\nВосстановление 25% прочности",
+                        Kind = CategoryEngineer,
+                        Tint = EngineerColor,
+                        Apply = () => UpgradeSystem.AddRepairEfficiency(0.2f, 0.25f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "УСИЛЕННЫЕ БОЛТЫ",
+                        Description = "Урон башен\n+20%",
+                        Kind = CategoryEngineer,
+                        Tint = EngineerColor,
+                        Apply = () => UpgradeSystem.AddTurretDamage(0.2f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "Броня для построек",
+                        Description = "Сопротивление урону\n+10%",
+                        Kind = CategoryEngineer,
+                        Tint = EngineerColor,
+                        Apply = () => UpgradeSystem.AddBuildingResistance(0.1f)
+                    }
+                };
 
-                economy.AddResource("gold", gold);
-                economy.AddResource("food", food);
-                economy.AddResource("wood", wood);
-                economy.AddResource("stone", stone);
-            }
-        };
+            case CategoryEconomy:
+                return new List<RewardOption>
+                {
+                    new RewardOption
+                    {
+                        Title = "Эффективное производство",
+                        Description = "Добыча дерева и камня\n+25%",
+                        Kind = CategoryEconomy,
+                        Tint = GoldColor,
+                        Apply = () => UpgradeSystem.AddProduction(0.25f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "МАРОДЁР",
+                        Description = "Золото с зомби\n+20%",
+                        Kind = CategoryEconomy,
+                        Tint = GoldColor,
+                        Apply = () => UpgradeSystem.AddGold(0.2f)
+                    }
+                };
+
+            case CategorySurvival:
+                return new List<RewardOption>
+                {
+                    new RewardOption
+                    {
+                        Title = "КРЕПКОЕ ТЕЛО",
+                        Description = "Максимум здоровья\n+25 и лечение",
+                        Kind = CategorySurvival,
+                        Tint = HealthColor,
+                        Apply = () => UpgradeSystem.AddMaxHealth(25)
+                    },
+                    new RewardOption
+                    {
+                        Title = "РЕГЕНЕРАЦИЯ",
+                        Description = "Восстановление HP\n+50%",
+                        Kind = CategorySurvival,
+                        Tint = HealthColor,
+                        Apply = () => UpgradeSystem.AddRegen(0.5f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "Стойкость",
+                        Description = "Получаемый урон\n-8%",
+                        Kind = CategorySurvival,
+                        Tint = HealthColor,
+                        Apply = () => UpgradeSystem.AddPlayerResistance(0.08f)
+                    }
+                };
+
+            default:
+                return new List<RewardOption>
+                {
+                    new RewardOption
+                    {
+                        Title = "ТОЧНЫЙ УДАР",
+                        Description = "Урон оружия\n+18%",
+                        Kind = CategoryWarrior,
+                        Tint = UpgradeColor,
+                        Apply = () => UpgradeSystem.AddDamage(0.18f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "БЫСТРЫЙ ВЗМАХ",
+                        Description = "Скорость атаки\n+10%",
+                        Kind = CategoryWarrior,
+                        Tint = UpgradeColor,
+                        Apply = () => UpgradeSystem.AddAttackSpeed(0.1f)
+                    },
+                    new RewardOption
+                    {
+                        Title = "ШИРОКИЙ ЗАМАХ",
+                        Description = "Радиус удара\n+8%",
+                        Kind = CategoryWarrior,
+                        Tint = UpgradeColor,
+                        Apply = () => UpgradeSystem.AddHitRadius(0.08f)
+                    }
+                };
+        }
     }
 
-    private static List<RewardOption> BuildUpgradePool()
-    {
-        List<RewardOption> pool = new List<RewardOption>
-        {
-            new RewardOption
-            {
-                Title = "ТОЧНЫЙ УДАР",
-                Description = "Урон оружия\n+18%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = UpgradeColor,
-                Apply = () => UpgradeSystem.AddDamage()
-            },
-            new RewardOption
-            {
-                Title = "БЫСТРЫЙ ВЗМАХ",
-                Description = "Скорость атаки\n+10%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = UpgradeColor,
-                Apply = () => UpgradeSystem.AddAttackSpeed()
-            },
-            new RewardOption
-            {
-                Title = "ШИРОКИЙ ЗАМАХ",
-                Description = "Радиус удара\n+8%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = UpgradeColor,
-                Apply = () => UpgradeSystem.AddHitRadius()
-            },
-            new RewardOption
-            {
-                Title = "КРЕПКОЕ ТЕЛО",
-                Description = "Максимум здоровья\n+25 и лечение",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = HealthColor,
-                Apply = () => UpgradeSystem.AddMaxHealth()
-            },
-            new RewardOption
-            {
-                Title = "РЕГЕНЕРАЦИЯ",
-                Description = "Восстановление HP\n+50%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = HealthColor,
-                Apply = () => UpgradeSystem.AddRegen()
-            },
-            new RewardOption
-            {
-                Title = "ЛЁГКИЕ НОГИ",
-                Description = "Скорость бега\n+6%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = new Color(0.65f, 0.85f, 0.45f),
-                Apply = () => UpgradeSystem.AddMoveSpeed()
-            },
-            new RewardOption
-            {
-                Title = "ХОЗЯЙСТВЕННОСТЬ",
-                Description = "Добыча построек\n+20%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = GoldColor,
-                Apply = () => UpgradeSystem.AddIncome()
-            },
-            new RewardOption
-            {
-                Title = "МАРОДЁР",
-                Description = "Золото с зомби\n+20%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = GoldColor,
-                Apply = () => UpgradeSystem.AddGold()
-            },
-            new RewardOption
-            {
-                Title = "КРЕПКИЕ СТЕНЫ",
-                Description = "Здоровье построек\n+20% и ремонт",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = new Color(0.8f, 0.65f, 0.45f),
-                Apply = () => UpgradeSystem.AddBuildingHealth()
-            },
-            new RewardOption
-            {
-                Title = "УСИЛЕННЫЕ БОЛТЫ",
-                Description = "Урон башен\n+20%",
-                Kind = "УЛУЧШЕНИЕ",
-                Tint = new Color(0.75f, 0.7f, 0.95f),
-                Apply = () => UpgradeSystem.AddTurretDamage()
-            }
-        };
-
-        return pool;
-    }
-
-    private static void Shuffle(List<RewardOption> list)
+    private static void Shuffle<T>(List<T> list)
     {
         for (int i = list.Count - 1; i > 0; i--)
         {
@@ -400,6 +583,8 @@ public class UpgradeUI : MonoBehaviour
             BuildCard(panel, i);
         }
 
+        BuildRewardedButton(panel);
+
         footerText = CreateText("Footer", panel, 22, FontStyle.Normal, new Color(1f, 1f, 1f, 0.6f));
         SetRect(footerText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 30f), new Vector2(1400f, 40f));
 
@@ -421,18 +606,18 @@ public class UpgradeUI : MonoBehaviour
         background.color = CardColor;
         cardBackgrounds[index] = background;
 
-        Text kind = CreateText("Kind", card, 18, FontStyle.Bold, Color.white);
-        SetRect(kind.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(340f, 28f));
+        Text kind = CreateText("Kind", card, 20, FontStyle.Bold, Color.white);
+        SetRect(kind.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(340f, 30f));
         cardLevels[index] = kind;
 
-        Text title = CreateText("Title", card, 36, FontStyle.Bold, Color.white);
-        SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -66f), new Vector2(340f, 68f));
+        Text title = CreateText("Title", card, 34, FontStyle.Bold, Color.white);
+        SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -74f), new Vector2(350f, 112f));
         cardTitles[index] = title;
 
         Text description = CreateText("Description", card, 25, FontStyle.Normal, Color.white);
         description.alignment = TextAnchor.MiddleCenter;
         description.lineSpacing = 1.15f;
-        SetRect(description.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 30f), new Vector2(340f, 170f));
+        SetRect(description.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 12f), new Vector2(340f, 150f));
         cardDescriptions[index] = description;
 
         RectTransform buttonRect = CreateRect("Button", card);
@@ -452,7 +637,29 @@ public class UpgradeUI : MonoBehaviour
 
         Text label = CreateText("Label", buttonRect, 28, FontStyle.Bold, Color.white);
         Stretch(label.rectTransform);
-        label.text = "ВЗЯТЬ";
+        label.text = Localization.T("ВЗЯТЬ");
+    }
+
+    private void BuildRewardedButton(RectTransform panel)
+    {
+        RectTransform rect = CreateRect("RewardedButton", panel);
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.sizeDelta = new Vector2(680f, 64f);
+        rect.anchoredPosition = new Vector2(0f, -287f);
+
+        Image background = rect.gameObject.AddComponent<Image>();
+        background.color = new Color(0.55f, 0.38f, 0.12f, 1f);
+
+        rewardedButton = rect.gameObject.AddComponent<Button>();
+        rewardedButton.targetGraphic = background;
+        rewardedButton.onClick.AddListener(OnRewardedClicked);
+
+        rewardedLabel = CreateText("Label", rect, 24, FontStyle.Bold, Color.white);
+        Stretch(rewardedLabel.rectTransform);
+        rewardedLabel.text = string.Empty;
+        rewardedButton.gameObject.SetActive(false);
     }
 
     private static Text CreateText(string name, Transform parent, int size, FontStyle style, Color color)
@@ -508,17 +715,6 @@ public class UpgradeUI : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

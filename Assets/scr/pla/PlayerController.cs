@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 /// <summary>
 /// Управление игроком: движение относительно камеры от третьего лица,
@@ -30,6 +31,8 @@ public class PlayerController : MonoBehaviour
     private bool canMove = true;
     private float nextAttackTime;
     private float attackLockUntil;
+    private float bowCooldown = 0.72f;
+    private bool mobileAttackHeldLastFrame;
 
     private int comboStepIndex;
     private float lastComboAttackTime = -999f;
@@ -59,7 +62,9 @@ public class PlayerController : MonoBehaviour
 
         // Камера от третьего лица: в бою курсор захвачен и вращает обзор.
         // В режиме строительства PlayerController сам отпустит курсор.
-        LockCursor();
+        // На телефоне курсор не захватывается: обзор вращается пальцем.
+        if (MobileBuild.IsMobile) UnlockCursor();
+        else LockCursor();
         canMove = true;
 
         // ПРИНУДИТЕЛЬНОЕ ВКЛЮЧЕНИЕ СИМУЛЯЦИИ ФИЗИКИ (Фикс бага Unity 6 со сквозными зомби)
@@ -70,22 +75,94 @@ public class PlayerController : MonoBehaviour
     {
         UpdateCursorMode();
 
-        if (GameTime.IsPaused) return;
-        if (IsDead) return;
+        bool pointerOverUI = !MobileBuild.IsMobile && EventSystem.current != null &&
+                             EventSystem.current.IsPointerOverGameObject();
+        bool bowSelected = IsBowSelected();
+        bool attackHeld = MobileBuild.IsMobile
+            ? MobileInput.AttackHeld
+            : Input.GetMouseButton(0) && !pointerOverUI;
+        bool attackPressed = MobileBuild.IsMobile
+            ? attackHeld && !mobileAttackHeldLastFrame
+            : Input.GetMouseButtonDown(0) && !pointerOverUI;
+        bool attackReleased = MobileBuild.IsMobile
+            ? !attackHeld && mobileAttackHeldLastFrame
+            : Input.GetMouseButtonUp(0);
+
+        if (MobileBuild.IsMobile) mobileAttackHeldLastFrame = attackHeld;
+
+        if (GameTime.IsPaused || IsDead || BuildRadialMenu.IsOpen || BuildRadialMenu.ClosedThisFrame || UpgradeUI.IsOpen)
+        {
+            CancelBowDraw();
+            return;
+        }
 
         // Во время расстановки постройки ЛКМ занята установкой, а не ударом
-        if (BuildManager.Instance != null && BuildManager.Instance.IsPlacing) return;
+        if (BuildManager.Instance != null && BuildManager.Instance.IsPlacing)
+        {
+            CancelBowDraw();
+            return;
+        }
+
+        if (bowSelected)
+        {
+            // Лук: нажатие только натягивает тетиву, выстрел — в момент отпускания.
+            if (attackPressed && canMove && Time.time >= nextAttackTime)
+            {
+                FaceCameraForward();
+                BeginAttack();
+            }
+
+            if (attackReleased)
+            {
+                ReleaseBow();
+            }
+
+            return;
+        }
 
         // Нельзя начать новый удар, пока не закончился предыдущий
         if (!canMove) return;
 
         if (Time.time < nextAttackTime) return;
 
-        if (Input.GetMouseButtonDown(0))
+        if (MobileBuild.IsMobile)
+        {
+            if (MobileInput.AttackHeld)
+            {
+                // Удар направлен туда, куда смотрит камера.
+                FaceCameraForward();
+                BeginAttack();
+            }
+        }
+        else if (Input.GetMouseButtonDown(0))
         {
             // Удар направлен туда, куда смотрит камера.
             FaceCameraForward();
             BeginAttack();
+        }
+    }
+
+    private bool IsBowSelected()
+    {
+        if (meleeWeapon != null && meleeWeapon.ranged) return true;
+
+        return weaponSystem != null &&
+               weaponSystem.AttackStyle == PlayerAnimation.AttackStyle.Bow;
+    }
+
+    private void ReleaseBow()
+    {
+        if (meleeWeapon == null || !meleeWeapon.IsRangedDrawActive) return;
+
+        meleeWeapon.ReleaseRangedAttack();
+        nextAttackTime = Time.time + Mathf.Max(0.1f, bowCooldown);
+    }
+
+    private void CancelBowDraw()
+    {
+        if (meleeWeapon != null && meleeWeapon.IsRangedDrawActive)
+        {
+            meleeWeapon.CancelRangedAttack();
         }
     }
 
@@ -123,6 +200,17 @@ public class PlayerController : MonoBehaviour
                     weaponSystem.CurrentArmorPierce,
                     weaponSystem.CurrentShieldPierce);
             }
+
+            // Вторая зона готовится по тому же шагу комбо, чтобы обе руки
+            // нанесли одинаковый урон и суммарно получилось ровно x2.
+            MeleeWeapon offhand = weaponSystem.OffhandMeleeWeapon;
+            if (offhand != null)
+            {
+                offhand.PrepareAttack(step, stepIndex, finisher,
+                    weaponSystem.CurrentFinisherDamageMultiplier,
+                    weaponSystem.CurrentArmorPierce,
+                    weaponSystem.CurrentShieldPierce);
+            }
         }
         else if (meleeWeapon != null)
         {
@@ -131,9 +219,21 @@ public class PlayerController : MonoBehaviour
 
         comboStepIndex = stepIndex;
         lastComboAttackTime = Time.time;
-        nextAttackTime = Time.time + Mathf.Max(0.1f, cooldown);
 
-        if (playerAnimation != null)
+        bool bowAttack = style == PlayerAnimation.AttackStyle.Bow ||
+                         (meleeWeapon != null && meleeWeapon.ranged);
+
+        // Натяжение и отпускание тетивы занимают больше времени, чем клип удара.
+        float attackDelay = bowAttack ? Mathf.Max(0.72f, cooldown) : cooldown;
+        if (bowAttack) bowCooldown = Mathf.Max(0.72f, cooldown);
+        nextAttackTime = Time.time + Mathf.Max(0.1f, attackDelay);
+
+        if (bowAttack)
+        {
+            // Лук рисуется процедурно: клипы ближнего боя не запускаем.
+            if (meleeWeapon != null) meleeWeapon.BeginRangedAttack();
+        }
+        else if (playerAnimation != null)
         {
             playerAnimation.TriggerCombo(style, stepIndex, spin, spinDuration);
         }
@@ -164,7 +264,7 @@ public class PlayerController : MonoBehaviour
     {
         if (mainCamera == null || IsDead) return;
 
-        if (GameTime.IsPaused)
+        if (GameTime.IsPaused || BuildRadialMenu.IsOpen || BuildRadialMenu.ClosedThisFrame || UpgradeUI.IsOpen)
         {
             UpdateAnimation(0f, false);
             return;
@@ -184,14 +284,27 @@ public class PlayerController : MonoBehaviour
 
         float moveX = 0f;
         float moveZ = 0f;
+        bool isMoving;
+        bool isRunning;
 
-        if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) moveZ = 1f;
-        if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) moveZ = -1f;
-        if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) moveX = 1f;
-        if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) moveX = -1f;
+        if (MobileBuild.IsMobile)
+        {
+            Vector2 joystick = MobileInput.Move;
+            moveX = joystick.x;
+            moveZ = joystick.y;
+            isMoving = joystick.sqrMagnitude > 0.0001f;
+            isRunning = isMoving && MobileInput.Run;
+        }
+        else
+        {
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) moveZ = 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) moveZ = -1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) moveX = 1f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) moveX = -1f;
 
-        bool isMoving = moveX != 0f || moveZ != 0f;
-        bool isRunning = isMoving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            isMoving = moveX != 0f || moveZ != 0f;
+            isRunning = isMoving && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+        }
 
         Vector3 camForward = mainCamera.transform.forward;
         Vector3 camRight = mainCamera.transform.right;
@@ -271,8 +384,16 @@ public class PlayerController : MonoBehaviour
     /// <summary>Курсор свободен в паузе, строительстве и на экране смерти.</summary>
     private void UpdateCursorMode()
     {
+        // На телефоне нет мыши и pointer lock: обзор вращается касанием.
+        if (MobileBuild.IsMobile)
+        {
+            if (Cursor.lockState != CursorLockMode.None) UnlockCursor();
+            return;
+        }
+
         bool placing = BuildManager.Instance != null && BuildManager.Instance.IsPlacing;
-        bool modal = GameTime.IsPaused;
+        bool buildMenu = BuildRadialMenu.IsOpen || BuildRadialMenu.ClosedThisFrame;
+        bool modal = GameTime.IsPaused || UpgradeUI.IsOpen || buildMenu;
 
         if (!IsDead && !placing && !modal)
         {
@@ -303,13 +424,26 @@ public class PlayerController : MonoBehaviour
         canMove = false;
         attackLockUntil = Time.time + 2.2f;
 
-        if (meleeWeapon != null) meleeWeapon.StartAttackWindow();
+        // У лука выстрел привязан к отпусканию кнопки, а не к клипу удара.
+        if (meleeWeapon != null && !meleeWeapon.ranged) meleeWeapon.StartAttackWindow();
+
+        if (weaponSystem != null)
+        {
+            MeleeWeapon offhand = weaponSystem.OffhandMeleeWeapon;
+            if (offhand != null && !offhand.ranged) offhand.StartAttackWindow();
+        }
     }
 
     public void AnimationEvent_EndAttack()
     {
         canMove = true;
 
-        if (meleeWeapon != null) meleeWeapon.EndAttackWindow();
+        if (meleeWeapon != null && !meleeWeapon.ranged) meleeWeapon.EndAttackWindow();
+
+        if (weaponSystem != null)
+        {
+            MeleeWeapon offhand = weaponSystem.OffhandMeleeWeapon;
+            if (offhand != null && !offhand.ranged) offhand.EndAttackWindow();
+        }
     }
 }

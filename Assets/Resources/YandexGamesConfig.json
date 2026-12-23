@@ -1,0 +1,16 @@
+{
+  "backendBaseUrl": "",
+  "leaderboardName": "best_wave",
+  "enableAds": true,
+  "useStickyBanner": false,
+  "enableCloudSaves": true,
+  "enableRewardedRevive": true,
+  "enableWaveBonus": true,
+  "enableRestartInterstitial": true,
+  "interstitialCooldownSeconds": 180,
+  "minSessionSecondsBeforeInterstitial": 90,
+  "rewardedBonusGold": 150,
+  "clientVersion": "1.0.0",
+  "debugLogging": false,
+  "verboseLogging": false
+}

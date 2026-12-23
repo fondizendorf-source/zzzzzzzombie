@@ -1,8 +1,15 @@
+using System;
 using UnityEngine;
 using UnityEngine.UI; // Для UI
 
 public class PlayerHealth : MonoBehaviour
 {
+    /// <summary>Игрок умер. Подписчики: интеграция Яндекс Игр, аналитика.</summary>
+    public static event Action<PlayerHealth> Died;
+
+    /// <summary>Игрок снова жив — после рестарта или rewarded-воскрешения.</summary>
+    public static event Action<PlayerHealth> Revived;
+
     [Header("Настройки здоровья")]
     [Tooltip("Максимальное здоровье игрока")]
     public int maxHealth = 150;
@@ -36,11 +43,13 @@ public class PlayerHealth : MonoBehaviour
     private Color overlayColor;
     private bool isDead;
     private PlayerAnimation playerAnimation;
+    private float invulnerableUntil;
 
     private Vector3 startPosition;
     private Quaternion startRotation;
 
     public bool IsDead => isDead;
+    public bool IsInvulnerable => Time.time < invulnerableUntil;
 
     /// <summary>Максимум здоровья с учётом улучшений забега.</summary>
     public int EffectiveMaxHealth => maxHealth + UpgradeSystem.MaxHealthBonus;
@@ -82,9 +91,18 @@ public class PlayerHealth : MonoBehaviour
     public void TakeDamage(int damage)
     {
         if (isDead) return;
+        if (IsInvulnerable) return;
+
+        // Бафф бессмертия полностью блокирует урон по игроку.
+        if (PlayerBuffs.Instance != null && PlayerBuffs.Instance.IsImmortal) return;
+
+        // Сопротивление урону от карт выживания.
+        int finalDamage = damage > 0
+            ? Mathf.Max(1, Mathf.RoundToInt(damage * (1f - Mathf.Clamp(UpgradeSystem.PlayerDamageResistance, 0f, 0.75f))))
+            : 0;
 
         // Уменьшаем здоровье
-        currentHealth -= damage;
+        currentHealth -= finalDamage;
         currentHealth = Mathf.Clamp(currentHealth, 0, EffectiveMaxHealth);
         
         // Запоминаем время получения урона
@@ -175,15 +193,28 @@ public class PlayerHealth : MonoBehaviour
     }
 
     /// <summary>
+    /// Делает игрока неуязвимым на указанное число секунд. Используется
+    /// после rewarded-воскрешения, чтобы игрок не погиб в тот же кадр.
+    /// </summary>
+    public void GrantInvulnerability(float seconds)
+    {
+        if (seconds <= 0f) return;
+        invulnerableUntil = Mathf.Max(invulnerableUntil, Time.time + seconds);
+    }
+
+    /// <summary>
     /// Возвращает игрока к жизни для мягкого рестарта: полное HP,
     /// позиция на стартовой точке, управление включено.
+    /// <paramref name="newRun"/> сбрасывает флаг нового рекорда при полном
+    /// рестарте, но сохраняет его после rewarded-воскрешения.
     /// </summary>
-    public void Revive()
+    public void Revive(bool newRun = false)
     {
         isDead = false;
         currentHealth = EffectiveMaxHealth;
         lastDamageTime = 0f;
         regenTimer = 0f;
+        invulnerableUntil = Time.time + 3f;
 
         transform.position = startPosition;
         transform.rotation = startRotation;
@@ -199,13 +230,16 @@ public class PlayerHealth : MonoBehaviour
 
         if (playerAnimation != null) playerAnimation.ResetForRevive();
 
-        if (WaveManager.Instance != null) WaveManager.Instance.StartWaves();
+        if (WaveManager.Instance != null) WaveManager.Instance.StartWaves(newRun);
+
+        Revived?.Invoke(this);
     }
     
     void Die()
     {
         if (isDead) return;
         isDead = true;
+        invulnerableUntil = 0f;
 
         Debug.Log("Игрок умер!");
 
@@ -236,6 +270,8 @@ public class PlayerHealth : MonoBehaviour
             controller.UnlockCursor();
             controller.enabled = false;
         }
+
+        Died?.Invoke(this);
     }
     
     // Публичное свойство для доступа к здоровью из других скриптов

@@ -30,6 +30,7 @@ public class ThrowingKnifeHUD : MonoBehaviour
     private int lastKnives = int.MinValue;
     private int lastMax = int.MinValue;
     private int lastProgress = int.MinValue;
+    private int lastLanguageVersion = -1;
     private float flashUntil;
 
     private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.78f);
@@ -84,6 +85,15 @@ public class ThrowingKnifeHUD : MonoBehaviour
 
         if (canvas != null) canvas.enabled = true;
 
+        if (lastLanguageVersion != Localization.Version)
+        {
+            lastLanguageVersion = Localization.Version;
+            lastKnives = int.MinValue;
+            lastMax = int.MinValue;
+            lastProgress = int.MinValue;
+            if (titleText != null) titleText.text = Localization.T("МЕТАТЕЛЬНЫЕ НОЖИ");
+        }
+
         bool changed = system.Knives != lastKnives ||
                        system.MaxKnives != lastMax ||
                        system.KillProgress != lastProgress;
@@ -123,12 +133,12 @@ public class ThrowingKnifeHUD : MonoBehaviour
 
         if (empty)
         {
-            hintText.text = "Нет ножей — пополняй убийствами";
+            hintText.text = Localization.T("Нет ножей — пополняй убийствами");
             hintText.color = new Color(1f, 0.55f, 0.5f, 0.95f);
         }
         else
         {
-            hintText.text = "ПКМ — бросок · колющий урон";
+            hintText.text = Localization.T("ПКМ — бросок · колющий урон");
             hintText.color = new Color(1f, 1f, 1f, 0.62f);
         }
 
@@ -198,7 +208,7 @@ public class ThrowingKnifeHUD : MonoBehaviour
         titleText.alignment = TextAnchor.MiddleLeft;
         titleText.horizontalOverflow = HorizontalWrapMode.Overflow;
         titleText.verticalOverflow = VerticalWrapMode.Overflow;
-        titleText.text = "МЕТАТЕЛЬНЫЕ НОЖИ";
+        titleText.text = Localization.T("МЕТАТЕЛЬНЫЕ НОЖИ");
 
         RectTransform countRect = CreateRect("Count", panel);
         countRect.anchorMin = new Vector2(0f, 0f);
@@ -229,7 +239,7 @@ public class ThrowingKnifeHUD : MonoBehaviour
         hintText.alignment = TextAnchor.MiddleLeft;
         hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
         hintText.verticalOverflow = VerticalWrapMode.Overflow;
-        hintText.text = "ПКМ — бросок · колющий урон";
+        hintText.text = Localization.T("ПКМ — бросок · колющий урон");
 
         int pipCount = pips.Length;
         for (int i = 0; i < pipCount; i++)
@@ -257,17 +267,6 @@ public class ThrowingKnifeHUD : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

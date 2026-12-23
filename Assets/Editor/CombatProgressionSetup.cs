@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Единая настройка боевой прогрессии: CC0-клипы ударов с событиями,
-/// состояния AttackUAL/AttackSpin, характеристики четырёх оружий,
+/// состояния AttackUAL/AttackSpin, характеристики пяти оружий,
 /// префаб метательного ножа и ThrowingKnifeSystem на игроке.
 /// </summary>
 public static class CombatProgressionSetup
@@ -781,9 +781,9 @@ public static class CombatProgressionSetup
         }
 
         WeaponSystem.WeaponDefinition[] weapons = weaponSystem.Weapons;
-        if (weapons == null || weapons.Length < 4)
+        if (weapons == null || weapons.Length < 5)
         {
-            Debug.LogError("[CombatSetup] Ожидалось 4 оружия, найдено " +
+            Debug.LogError("[CombatSetup] Ожидалось 5 оружий, найдено " +
                            (weapons != null ? weapons.Length : 0));
             return;
         }
@@ -886,12 +886,51 @@ public static class CombatProgressionSetup
             Step("боковой удар", 1.05f, 1.00f, 0.78f, 1.40f, 1.00f),
             Step("круговой вихрь", 1.40f, 1.05f, 1.00f, 1.80f, 1.05f));
 
+        // 5. Лук — «Стрелок»: дальний бой по центру экрана, стрелы с лёгкой гравитацией.
+        WeaponSystem.WeaponDefinition bow = weapons[4];
+        bow.displayName = "Лук";
+        bow.roleName = "Стрелок";
+        bow.roleDescription = "Стреляет стрелами по центру экрана: дальний бой без замаха. " +
+                              "Минус: одна цель за выстрел и нужен глазомер.";
+        bow.modelKind = WeaponSystem.WeaponModelKind.ProceduralBow;
+        bow.modelPrefab = null;
+        bow.damage = 85f;
+        bow.hitRadius = 2.4f;
+        bow.attackCooldown = 0.72f;
+        bow.attackArc = 360f;
+        bow.attackStyle = PlayerAnimation.AttackStyle.Polearm;
+        bow.damageType = DamageType.Piercing;
+        bow.maxTargets = 1;
+        bow.spinAttack = false;
+        bow.spinOnFinisher = false;
+        bow.armorPierce = 0.25f;
+        bow.shieldPierce = 0.5f;
+        bow.comboResetWindow = 1.8f;
+        bow.finisherDamageMultiplier = 1.35f;
+        bow.ranged = true;
+        bow.projectileSpeed = 48f;
+        bow.projectileLifetime = 4f;
+        bow.projectileGravity = 0.12f;
+        bow.projectilesPerShot = 1;
+        bow.projectileSpread = 0f;
+        bow.projectileArmorPierce = 0.25f;
+        bow.gripLocalPosition = new Vector3(0f, 0.05f, 0.12f);
+        bow.gripLocalEuler = Vector3.zero;
+        bow.gripRoll = 0f;
+        bow.gripLocalScale = Vector3.one;
+        bow.combo = BuildCombo(
+            Step("быстрый выстрел", 1.00f, 1.00f, 1.00f, 0.90f, 1.00f),
+            Step("точный выстрел", 1.05f, 1.00f, 1.00f, 0.95f, 0.90f),
+            Step("пробивающий финишер", 1.30f, 1.00f, 1.00f, 1.05f, 1.00f));
+
         if (overrides != null)
         {
             if (overrides.Length > 0) sword.animatorOverride = overrides[0];
             if (overrides.Length > 1) greatsword.animatorOverride = overrides[1];
             if (overrides.Length > 2) spear.animatorOverride = overrides[2];
             if (overrides.Length > 3) hammer.animatorOverride = overrides[3];
+            // Лук использует клипы копья: натяжение и выстрел читаются лучше всего.
+            if (overrides.Length > 2) bow.animatorOverride = overrides[2];
         }
 
         EditorUtility.SetDirty(weaponSystem);

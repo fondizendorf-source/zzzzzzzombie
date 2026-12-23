@@ -16,12 +16,17 @@ public static class GameAudio
     private static int nextSource;
     private static bool volumeLoaded;
 
+    private static readonly HashSet<string> SuspendReasons = new HashSet<string>();
+
     public static float MasterVolume { get; private set; } = 0.85f;
+
+    /// <summary>Звук выключен рекламой, потерей фокуса или платформой.</summary>
+    public static bool IsSuspended => SuspendReasons.Count > 0;
 
     public static void SetMasterVolume(float value)
     {
         MasterVolume = Mathf.Clamp01(value);
-        AudioListener.volume = MasterVolume;
+        ApplyAudioState();
         PlayerPrefs.SetFloat(VolumeKey, MasterVolume);
     }
 
@@ -30,7 +35,32 @@ public static class GameAudio
         if (volumeLoaded) return;
         volumeLoaded = true;
         MasterVolume = PlayerPrefs.GetFloat(VolumeKey, 0.85f);
+        ApplyAudioState();
+    }
+
+    /// <summary>
+    /// Приостанавливает весь звук. Причины складываются: реклама и потеря
+    /// фокуса могут действовать одновременно, и звук вернётся только после
+    /// снятия последней причины.
+    /// </summary>
+    public static void Suspend(string reason)
+    {
+        if (string.IsNullOrEmpty(reason)) reason = "unknown";
+        SuspendReasons.Add(reason);
+        ApplyAudioState();
+    }
+
+    public static void Resume(string reason)
+    {
+        if (string.IsNullOrEmpty(reason)) reason = "unknown";
+        SuspendReasons.Remove(reason);
+        ApplyAudioState();
+    }
+
+    private static void ApplyAudioState()
+    {
         AudioListener.volume = MasterVolume;
+        AudioListener.pause = IsSuspended;
     }
 
     // ==========================================================
@@ -58,7 +88,7 @@ public static class GameAudio
 
     private static void Play(AudioClip clip, float volume, float pitchJitter)
     {
-        if (clip == null) return;
+        if (clip == null || IsSuspended) return;
         EnsureHost();
 
         AudioSource source = sources[nextSource];
@@ -110,6 +140,8 @@ public static class GameAudio
         sources = null;
         nextSource = 0;
         volumeLoaded = false;
+        SuspendReasons.Clear();
+        AudioListener.pause = false;
     }
 
     // ==========================================================

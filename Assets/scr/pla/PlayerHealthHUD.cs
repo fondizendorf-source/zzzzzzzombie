@@ -30,6 +30,7 @@ public class PlayerHealthHUD : MonoBehaviour
     private PlayerHealth health;
     private int lastCurrent = int.MinValue;
     private int lastMax = int.MinValue;
+    private int lastLanguageVersion = -1;
     private float flashUntil;
     private Color fillColor = HealthyColor;
 
@@ -90,6 +91,12 @@ public class PlayerHealthHUD : MonoBehaviour
         }
 
         if (canvas != null) canvas.enabled = true;
+
+        if (lastLanguageVersion != Localization.Version)
+        {
+            lastLanguageVersion = Localization.Version;
+            if (titleText != null) titleText.text = Localization.T("ЗДОРОВЬЕ");
+        }
 
         int current = Mathf.Max(0, health.CurrentHealth);
         int max = Mathf.Max(1, health.EffectiveMaxHealth);
@@ -202,7 +209,7 @@ public class PlayerHealthHUD : MonoBehaviour
         titleText.horizontalOverflow = HorizontalWrapMode.Overflow;
         titleText.verticalOverflow = VerticalWrapMode.Overflow;
         titleText.raycastTarget = false;
-        titleText.text = "ЗДОРОВЬЕ";
+        titleText.text = Localization.T("ЗДОРОВЬЕ");
 
         RectTransform valueRect = CreateRect("Value", panel);
         valueRect.anchorMin = new Vector2(1f, 1f);
@@ -282,17 +289,6 @@ public class PlayerHealthHUD : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

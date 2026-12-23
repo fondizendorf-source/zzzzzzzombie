@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.UI;
+using YandexGames;
 
 /// <summary>
 /// Система волн: зомби набегают волнами, между волнами передышка.
@@ -89,9 +90,43 @@ public class WaveManager : MonoBehaviour
     private Phase phase = Phase.Intermission;
     private float countdown;
     private float spawnTimer;
+    private float currentSpawnInterval = 0.62f;
     private int toSpawn;
 
     private readonly List<EnemyHealth> alive = new List<EnemyHealth>();
+
+    private static GameBalanceConfig Balance => GameBalanceConfig.Load();
+
+    public float CurrentSpawnInterval => currentSpawnInterval;
+
+    public int CalculateWaveCount(int wave)
+    {
+        GameBalanceConfig c = Balance;
+        return Mathf.Min(c.waveMaxCount, c.waveBaseCount + Mathf.Max(0, wave - 1) * c.waveZombiesPerWave);
+    }
+
+    public float CalculateSpawnInterval(int wave)
+    {
+        GameBalanceConfig c = Balance;
+        float interval = c.waveSpawnInterval - c.waveSpawnIntervalDecayPerWave * Mathf.Max(0, wave - 1);
+        return Mathf.Max(c.waveMinSpawnInterval, interval);
+    }
+
+    public float CalculateHealthMultiplier(int wave)
+    {
+        return 1f + Balance.waveHealthPerWave * Mathf.Max(0, wave - 1);
+    }
+
+    public float CalculateDamageMultiplier(int wave)
+    {
+        return 1f + Balance.waveDamagePerWave * Mathf.Max(0, wave - 1);
+    }
+
+    public float CalculateSpeedMultiplier(int wave)
+    {
+        GameBalanceConfig c = Balance;
+        return Mathf.Min(c.waveMaxSpeedMultiplier, 1f + c.waveSpeedPerWave * Mathf.Max(0, wave - 1));
+    }
 
     // HUD
     private Font uiFont;
@@ -111,6 +146,8 @@ public class WaveManager : MonoBehaviour
         {
             archetypes = ZombieArchetypeInfo.CreateDefaultConfigs();
         }
+
+        bossEveryNWaves = Mathf.Max(1, Balance.waveBossEvery);
     }
 
     private void OnDestroy()
@@ -121,8 +158,10 @@ public class WaveManager : MonoBehaviour
     private void Start()
     {
         CurrentWave = 0;
-        countdown = firstWaveDelay;
+        countdown = Balance.waveFirstDelay;
+        currentSpawnInterval = Balance.waveSpawnInterval;
         phase = Phase.Intermission;
+        NewRecord = false;
 
         BestWave = PlayerPrefs.GetInt(UpgradeSystem.BestWaveKey, 0);
 
@@ -146,7 +185,7 @@ public class WaveManager : MonoBehaviour
                 spawnTimer -= Time.deltaTime;
                 if (spawnTimer <= 0f)
                 {
-                    spawnTimer = spawnInterval;
+                    spawnTimer = currentSpawnInterval;
                     if (toSpawn > 0) SpawnOne();
                 }
 
@@ -175,9 +214,11 @@ public class WaveManager : MonoBehaviour
     private void StartWave()
     {
         CurrentWave++;
+        bossEveryNWaves = Mathf.Max(1, Balance.waveBossEvery);
         IsBossWave = CurrentWave % Mathf.Max(1, bossEveryNWaves) == 0;
 
-        toSpawn = Mathf.Min(maxZombiesPerWave, baseZombieCount + (CurrentWave - 1) * zombiesPerWave);
+        toSpawn = CalculateWaveCount(CurrentWave);
+        currentSpawnInterval = CalculateSpawnInterval(CurrentWave);
         phase = Phase.Spawning;
         spawnTimer = 0.5f;
         countdown = 0f;
@@ -193,7 +234,7 @@ public class WaveManager : MonoBehaviour
         phase = Phase.Intermission;
 
         bool milestone = CurrentWave > 0 && CurrentWave % 10 == 0;
-        countdown = timeBetweenWaves + (milestone ? Mathf.Max(0f, weaponSwapBonusTime) : 0f);
+        countdown = Balance.waveBetweenDelay + (milestone ? Mathf.Max(0f, weaponSwapBonusTime) : 0f);
 
         if (CurrentWave > BestWave)
         {
@@ -204,9 +245,12 @@ public class WaveManager : MonoBehaviour
         }
 
         Debug.Log($"[Волны] Волна {CurrentWave} отбита. Рекорд: {BestWave}. Следующая через {countdown:0} сек." +
-                  (milestone ? " Доступна смена оружия (F1–F4)." : ""));
+                  (milestone ? " Доступна смена оружия (Z/X/C/V/F)." : ""));
 
         WaveCompleted?.Invoke(CurrentWave);
+
+        // Analytics, cloud/backend save and the Yandex leaderboard.
+        YandexGamesManager.NotifyWaveCompleted(CurrentWave, NewRecord);
     }
 
     private void SpawnOne()
@@ -218,7 +262,7 @@ public class WaveManager : MonoBehaviour
             return;
         }
 
-        if (alive.Count >= maxAlive)
+        if (alive.Count >= Balance.waveMaxAlive)
         {
             // Ждём, пока освободится место
             return;
@@ -233,9 +277,9 @@ public class WaveManager : MonoBehaviour
         {
             ZombieArchetypeConfig config = PickArchetype();
 
-            float hp = 100f * (1f + healthPerWave * (CurrentWave - 1));
-            float dmg = 5f * (1f + damagePerWave * (CurrentWave - 1));
-            float speed = Mathf.Min(maxSpeedMultiplier, 1f + speedPerWave * (CurrentWave - 1));
+            float hp = 100f * CalculateHealthMultiplier(CurrentWave);
+            float dmg = 5f * CalculateDamageMultiplier(CurrentWave);
+            float speed = CalculateSpeedMultiplier(CurrentWave);
             float scale = 1f;
 
             if (config != null)
@@ -322,10 +366,11 @@ public class WaveManager : MonoBehaviour
         EnemyHealth health = instance.GetComponent<EnemyHealth>();
         if (health != null)
         {
-            float hp = 100f * (1f + healthPerWave * (CurrentWave - 1)) * bossHealthMultiplier;
-            float dmg = 5f * (1f + damagePerWave * (CurrentWave - 1)) * bossDamageMultiplier;
-            float speed = Mathf.Min(maxSpeedMultiplier, 1f + speedPerWave * (CurrentWave - 1));
-            health.Configure(hp, dmg, bossScale, true, speed);
+            GameBalanceConfig c = Balance;
+            float hp = 100f * CalculateHealthMultiplier(CurrentWave) * c.waveBossHealthMultiplier;
+            float dmg = 5f * CalculateDamageMultiplier(CurrentWave) * c.waveBossDamageMultiplier;
+            float speed = CalculateSpeedMultiplier(CurrentWave);
+            health.Configure(hp, dmg, c.waveBossScale, true, speed);
             alive.Add(health);
         }
 
@@ -378,6 +423,28 @@ public class WaveManager : MonoBehaviour
         alive.Remove(zombie);
     }
 
+    /// <summary>
+    /// Применяет рекорд, загруженный из облака или бэкенда. Не понижает
+    /// локальный рекорд и обновляет HUD.
+    /// </summary>
+    public void ApplyExternalBestWave(int wave)
+    {
+        if (wave <= BestWave) return;
+
+        BestWave = wave;
+        PlayerPrefs.SetInt(UpgradeSystem.BestWaveKey, BestWave);
+        PlayerPrefs.Save();
+        RefreshHud();
+
+        Debug.Log("[Волны] Внешний рекорд применён: " + BestWave);
+    }
+
+    /// <summary>Устаревшее имя, сохранено для совместимости.</summary>
+    public void ApplyCloudBestWave(int wave)
+    {
+        ApplyExternalBestWave(wave);
+    }
+
     public void StopWaves()
     {
         phase = Phase.Stopped;
@@ -386,7 +453,7 @@ public class WaveManager : MonoBehaviour
         Debug.Log("[Волны] Остановлены.");
     }
 
-    public void StartWaves()
+    public void StartWaves(bool resetRecord = false)
     {
         if (phase != Phase.Stopped) return;
 
@@ -394,6 +461,7 @@ public class WaveManager : MonoBehaviour
         toSpawn = 0;
         phase = Phase.Intermission;
         countdown = 5f;
+        if (resetRecord) NewRecord = false;
 
         Debug.Log("[Волны] Перезапуск.");
     }
@@ -411,7 +479,9 @@ public class WaveManager : MonoBehaviour
     public void SetStateForTests(int wave, Phase newPhase)
     {
         CurrentWave = wave;
+        bossEveryNWaves = Mathf.Max(1, Balance.waveBossEvery);
         IsBossWave = wave > 0 && wave % Mathf.Max(1, bossEveryNWaves) == 0;
+        currentSpawnInterval = CalculateSpawnInterval(Mathf.Max(1, wave));
         phase = newPhase;
         toSpawn = 0;
         alive.Clear();
@@ -529,49 +599,57 @@ public class WaveManager : MonoBehaviour
 
         if (phase == Phase.Stopped)
         {
-            titleText.text = "ВОЛНЫ ОСТАНОВЛЕНЫ";
-            infoText.text = "Рекорд: " + BestWave;
+            titleText.text = Localization.T("ВОЛНЫ ОСТАНОВЛЕНЫ");
+            infoText.text = Localization.T("Рекорд: ") + BestWave;
             titleBackground.color = NormalColor;
             return;
         }
 
-        string record = "   •   Рекорд: " + BestWave;
+        string record = Localization.T("   •   Рекорд: ") + BestWave;
 
         if (CurrentWave <= 0)
         {
-            titleText.text = "ПОДГОТОВЬСЯ";
-            infoText.text = "Первая волна через " + Mathf.CeilToInt(Mathf.Max(0f, countdown)) + " сек" + record;
+            titleText.text = Localization.T("ПОДГОТОВЬСЯ");
+            infoText.text = Localization.T("Первая волна через ") +
+                            Mathf.CeilToInt(Mathf.Max(0f, countdown)) +
+                            Localization.T(" сек") + record;
             titleBackground.color = NormalColor;
             return;
         }
 
         if (IsBossWave)
         {
-            titleText.text = "ВОЛНА " + CurrentWave + " — МИНИ-БОСС";
+            titleText.text = Localization.T("ВОЛНА ") + CurrentWave + Localization.T(" — МИНИ-БОСС");
             titleBackground.color = BossColor;
         }
         else if (IsWeaponSwapWindow)
         {
-            titleText.text = "ВОЛНА " + CurrentWave + " — СМЕНА ОРУЖИЯ";
+            titleText.text = Localization.T("ВОЛНА ") + CurrentWave + Localization.T(" — СМЕНА ОРУЖИЯ");
             titleBackground.color = new Color(0.18f, 0.30f, 0.45f, 0.85f);
         }
         else
         {
-            titleText.text = "ВОЛНА " + CurrentWave;
+            titleText.text = Localization.T("ВОЛНА ") + CurrentWave;
             titleBackground.color = NormalColor;
         }
 
         switch (phase)
         {
             case Phase.Intermission:
-                infoText.text = "Волна отбита! Следующая через " + Mathf.CeilToInt(Mathf.Max(0f, countdown)) + " сек" +
-                                (IsWeaponSwapWindow ? "   •   Оружие: F1–F4" : "") + record;
+                infoText.text = Localization.T("Волна отбита! Следующая через ") +
+                                Mathf.CeilToInt(Mathf.Max(0f, countdown)) +
+                                Localization.T(" сек") +
+                                (IsWeaponSwapWindow
+                                    ? Localization.T(MobileBuild.IsMobile
+                                        ? "   •   Оружие: кнопка"
+                                        : "   •   Оружие: Z/X/C/V/F")
+                                    : "") + record;
                 break;
             case Phase.Spawning:
-                infoText.text = "Зомби идут... Осталось: " + (alive.Count + toSpawn) + record;
+                infoText.text = Localization.T("Зомби идут... Осталось: ") + (alive.Count + toSpawn) + record;
                 break;
             case Phase.Fighting:
-                infoText.text = "Осталось зомби: " + alive.Count + record;
+                infoText.text = Localization.T("Осталось зомби: ") + alive.Count + record;
                 break;
         }
     }
@@ -585,17 +663,6 @@ public class WaveManager : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

@@ -7,7 +7,8 @@ public enum DamageType
 {
     Slashing = 0, // Режущий: кровотечение, средний стан.
     Piercing = 1, // Колющий: высокий урон, бонус по боссам, только одна цель у копья.
-    Blunt = 2     // Тупой: сильный стан, хит-стоп и разлёт.
+    Blunt = 2,    // Тупой: сильный стан, хит-стоп и разлёт.
+    Fire = 3      // Огненный: поджигает цель и наносит урон во времени.
 }
 
 /// <summary>
@@ -52,6 +53,7 @@ public static class DamageTypeInfo
         {
             case DamageType.Piercing: return "колющий";
             case DamageType.Blunt: return "тупой";
+            case DamageType.Fire: return "огненный";
             default: return "режущий";
         }
     }
@@ -62,6 +64,7 @@ public static class DamageTypeInfo
         {
             case DamageType.Piercing: return "#8FE3FF";
             case DamageType.Blunt: return "#FFC85A";
+            case DamageType.Fire: return "#FF9B3D";
             default: return "#FF7A66";
         }
     }
@@ -72,6 +75,7 @@ public static class DamageTypeInfo
         {
             case DamageType.Piercing: return new Color(0.56f, 0.89f, 1f);
             case DamageType.Blunt: return new Color(1f, 0.78f, 0.35f);
+            case DamageType.Fire: return new Color(1f, 0.61f, 0.24f);
             default: return new Color(1f, 0.48f, 0.40f);
         }
     }

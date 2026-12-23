@@ -115,7 +115,16 @@ public class CameraFollow : MonoBehaviour
             return;
         }
 
-        if (CanLookNow())
+        if (MobileBuild.IsMobile)
+        {
+            Vector2 touchLook = MobileInput.ConsumeLook();
+            if (CanLookNowMobile())
+            {
+                yaw += touchLook.x;
+                pitch -= touchLook.y;
+            }
+        }
+        else if (CanLookNow())
         {
             ReadMouseLook();
         }
@@ -154,7 +163,17 @@ public class CameraFollow : MonoBehaviour
     {
         if (Time.timeScale <= 0.0001f) return false;
         if (GameTime.IsPaused) return false;
+        if (BuildRadialMenu.IsOpen || UpgradeUI.IsOpen) return false;
         if (Cursor.lockState != CursorLockMode.Locked) return false;
+        if (pauseLookWhilePlacing && BuildManager.Instance != null && BuildManager.Instance.IsPlacing) return false;
+        return true;
+    }
+
+    private bool CanLookNowMobile()
+    {
+        if (Time.timeScale <= 0.0001f) return false;
+        if (GameTime.IsPaused) return false;
+        if (BuildRadialMenu.IsOpen || UpgradeUI.IsOpen) return false;
         if (pauseLookWhilePlacing && BuildManager.Instance != null && BuildManager.Instance.IsPlacing) return false;
         return true;
     }

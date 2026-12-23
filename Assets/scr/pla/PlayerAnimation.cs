@@ -11,7 +11,8 @@ public class PlayerAnimation : MonoBehaviour
     {
         OneHanded,  // меч: чередуем широкие удары слева и справа
         TwoHanded,  // двуручное оружие и молот
-        Polearm     // древковое оружие
+        Polearm,    // древковое оружие
+        Bow         // лук: процедурное натяжение без клипов ближнего боя
     }
 
     [SerializeField] private Animator animator;

@@ -17,7 +17,7 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public static class GameSetup
 {
-    private const string ScenePath = "Assets/_Recovery/0.unity";
+    private const string ScenePath = "Assets/Scenes/Main.unity";
     private const string ZombiePrefabPath = "Assets/scr/zomb/Zombie.prefab";
     private const string ZombieControllerPath = "Assets/scr/zomb/Zombie_Controller.controller";
     private const string PlayerControllerPath = "Assets/scr/pla/Player_Combat_Controller.controller";
@@ -30,14 +30,18 @@ public static class GameSetup
     private const string PlayerAnimationDir = GeneratedRoot + "/Player";
     private const string MaterialDir = "Assets/gryadki/Materials";
 
-    private const string FarmPrefabPath = "Assets/gryadki/Farm.prefab";
+    private const string WoodenTowerPrefabPath = "Assets/gryadki/WoodenTower.prefab";
+    private const string StoneBarricadePrefabPath = "Assets/gryadki/StoneBarricade.prefab";
+    private const string BallistaPrefabPath = "Assets/gryadki/Ballista.prefab";
+    private const string SpikeTrapPrefabPath = "Assets/gryadki/SpikeTrap.prefab";
     private const string SawmillPrefabPath = "Assets/gryadki/Forest.prefab";
     private const string QuarryPrefabPath = "Assets/gryadki/stone.prefab";
-    private const string WoodBarricadePrefabPath = "Assets/gryadki/WoodBarricade.prefab";
-    private const string ReinforcedBarricadePrefabPath = "Assets/gryadki/ReinforcedBarricade.prefab";
-    private const string StoneBarricadePrefabPath = "Assets/gryadki/StoneBarricade.prefab";
-    private const string CrossbowTurretPrefabPath = "Assets/gryadki/CrossbowTurret.prefab";
     private const string BoltPrefabPath = "Assets/gryadki/Bolt.prefab";
+    private const string CrossbowTurretPrefabPath = "Assets/gryadki/CrossbowTurret.prefab";
+    private const string BalanceConfigPath = "Assets/Resources/GameBalanceConfig.asset";
+    private const string ForestZoneName = "ForestZone";
+    private const string RockyZoneName = "RockyZone";
+    private const float ZoneRadius = 9f;
 
     private static MaterialPalette palette;
 
@@ -93,17 +97,8 @@ public static class GameSetup
 
             SetupZombiePrefab(zombieController);
 
-            GameObject boltPrefab = CreateBoltPrefab();
-            RebuildFarmPrefab();
-            RebuildSawmillPrefab();
-            RebuildQuarryPrefab();
-            CreateWoodBarricadePrefab();
-            CreateReinforcedBarricadePrefab();
-            CreateStoneBarricadePrefab();
-            CreateCrossbowTurretPrefab(boltPrefab);
-
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
+            EnsureBalanceConfigAsset();
+            SetupBuildingPrefabs();
 
             SetupScene(playerController);
 
@@ -122,6 +117,99 @@ public static class GameSetup
         }
     }
 
+    /// <summary>
+    /// Точечная настройка интеграции экономики и строительства в основной сцене:
+    /// баланс-конфиг, 6 префабов построек, ссылки BuildManager и природные зоны.
+    /// Не пересобирает анимации зомби/игрока. Batch:
+    /// -executeMethod GameSetup.SetupEconomyIntegration
+    /// </summary>
+    [MenuItem("Tools/Zombie Game/Setup Economy Integration")]
+    public static void SetupEconomyIntegration()
+    {
+        try
+        {
+            Debug.Log("[GameSetup] ===== СТАРТ: экономика и строительство =====");
+
+            EnsureFolders();
+            palette = CreatePalette();
+            EnsureBalanceConfigAsset();
+            SetupBuildingPrefabs();
+
+            Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            SetupBuildManagerInScene();
+            SetupEconomyInScene();
+            SetupBuildZonesInScene();
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            Debug.Log("[GameSetup] ===== ГОТОВО: экономика и строительство настроены =====");
+
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogError("[GameSetup] ОШИБКА: " + exception);
+            if (Application.isBatchMode) EditorApplication.Exit(1);
+            else throw;
+        }
+    }
+
+    private static void EnsurePalette()
+    {
+        EnsureFolders();
+        if (palette == null) palette = CreatePalette();
+    }
+
+    /// <summary>Создаёт или обновляет единый ассет баланса в Resources.</summary>
+    public static GameBalanceConfig EnsureBalanceConfigAsset()
+    {
+        EnsureFolder("Assets/Resources");
+
+        GameBalanceConfig asset =
+            AssetDatabase.LoadAssetAtPath<GameBalanceConfig>(BalanceConfigPath);
+
+        if (asset == null)
+        {
+            asset = ScriptableObject.CreateInstance<GameBalanceConfig>();
+            asset.name = "GameBalanceConfig";
+            asset.EnsureDefaults();
+            AssetDatabase.CreateAsset(asset, BalanceConfigPath);
+            Debug.Log("[GameSetup] Создан ассет баланса: " + BalanceConfigPath);
+        }
+        else
+        {
+            asset.EnsureDefaults();
+            EditorUtility.SetDirty(asset);
+        }
+
+        AssetDatabase.SaveAssets();
+        GameBalanceConfig.ResetCache();
+        return asset;
+    }
+
+    /// <summary>Пересобирает болт и шесть префабов построек по конфигу баланса.</summary>
+    private static void SetupBuildingPrefabs()
+    {
+        EnsurePalette();
+        GameBalanceConfig.ResetCache();
+        GameBalanceConfig config = GameBalanceConfig.Load();
+
+        GameObject boltPrefab = CreateBoltPrefab();
+        CreateWoodenTowerPrefab(boltPrefab, config);
+        CreateStoneBarricadePrefab(config);
+        CreateBallistaPrefab(boltPrefab, config);
+        CreateSpikeTrapPrefab(config);
+        RebuildSawmillPrefab(config);
+        RebuildQuarryPrefab(config);
+
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+    }
+
     // ==========================================================
     // ПАПКИ И МАТЕРИАЛЫ
     // ==========================================================
@@ -135,6 +223,7 @@ public static class GameSetup
         EnsureFolder("Assets/gryadki");
         EnsureFolder(MaterialDir);
         EnsureFolder("Assets/Editor");
+        EnsureFolder("Assets/Resources");
     }
 
     private static void EnsureFolder(string path)
@@ -568,169 +657,286 @@ public static class GameSetup
     // МОДЕЛИ ПОСТРОЕК
     // ==========================================================
 
-    private static void RebuildFarmPrefab()
+    private static void RebuildSawmillPrefab(GameBalanceConfig config)
     {
-        RebuildExistingBuilding(
-            FarmPrefabPath,
-            "Farm",
-            250f,
-            new Vector3(4.2f, 3.2f, 4.6f),
-            new Vector3(0f, 1.6f, 0.2f),
-            BuildFarmModel,
-            true,
-            ResourceProducer.ResourceType.Food,
-            6,
-            3f);
-    }
-
-    private static void RebuildSawmillPrefab()
-    {
-        RebuildExistingBuilding(
+        RebuildProducerBuilding(
             SawmillPrefabPath,
             "Sawmill",
-            220f,
+            BuildManager.BuildingType.Sawmill,
             new Vector3(4.6f, 3.2f, 4.6f),
             new Vector3(0f, 1.6f, 0.2f),
             BuildSawmillModel,
-            true,
+            "SawBlade",
+            "SawHub",
             ResourceProducer.ResourceType.Wood,
-            6,
-            3f);
+            config);
     }
 
-    private static void RebuildQuarryPrefab()
+    private static void RebuildQuarryPrefab(GameBalanceConfig config)
     {
-        RebuildExistingBuilding(
+        RebuildProducerBuilding(
             QuarryPrefabPath,
             "Quarry",
-            300f,
+            BuildManager.BuildingType.Quarry,
             new Vector3(4.8f, 3.0f, 4.8f),
             new Vector3(0f, 1.5f, 0f),
             BuildQuarryModel,
-            true,
+            "CraneWheel",
+            "RockBig",
             ResourceProducer.ResourceType.Stone,
-            5,
-            3f);
+            config);
     }
 
-    private static void RebuildExistingBuilding(
+    private static void RebuildProducerBuilding(
         string path,
-        string displayName,
-        float health,
+        string objectName,
+        BuildManager.BuildingType type,
         Vector3 colliderSize,
         Vector3 colliderCenter,
         Action<Transform, MaterialPalette> builder,
-        bool produceResources,
+        string spinPartName,
+        string pulsePartName,
         ResourceProducer.ResourceType resourceType,
-        int amount,
-        float interval)
+        GameBalanceConfig config)
     {
-        GameObject root = PrefabUtility.LoadPrefabContents(path);
-
+        GameObject root = OpenOrCreateBuildingRoot(path, objectName, out bool loaded);
         try
         {
-            root.name = displayName;
-            root.tag = "Building";
-            root.layer = 0;
-            root.transform.localScale = Vector3.one;
-            root.transform.localRotation = Quaternion.identity;
-            root.transform.localPosition = Vector3.zero;
+            ResetBuildingRoot(root, objectName);
+            AddBoxCollider(root, colliderSize, colliderCenter);
+            AddBuildingHealthComponent(root, type, config);
 
-            CleanupBuildingRoot(root);
-
-            BoxCollider collider = root.AddComponent<BoxCollider>();
-            collider.center = colliderCenter;
-            collider.size = colliderSize;
-            collider.isTrigger = false;
-
-            BuildingHealth buildingHealth = root.GetComponent<BuildingHealth>();
-            if (buildingHealth == null) buildingHealth = root.AddComponent<BuildingHealth>();
-            SetFloat(buildingHealth, "maxHealth", health);
-
-            if (produceResources)
-            {
-                ResourceProducer producer = root.GetComponent<ResourceProducer>();
-                if (producer == null) producer = root.AddComponent<ResourceProducer>();
-                SetInt(producer, "resourceToProduce", (int)resourceType);
-                SetInt(producer, "productionAmount", amount);
-                SetFloat(producer, "productionInterval", interval);
-            }
-
-            GameObject model = new GameObject("Model");
-            model.transform.SetParent(root.transform, false);
+            GameObject model = CreateModelRoot(root);
             builder(model.transform, palette);
 
-            PrefabUtility.SaveAsPrefabAsset(root, path);
+            ResourceProducer producer = root.GetComponent<ResourceProducer>();
+            if (producer == null) producer = root.AddComponent<ResourceProducer>();
 
-            Debug.Log("[GameSetup] Модель постройки пересобрана: " + displayName);
+            SerializedObject serializedProducer = new SerializedObject(producer);
+            SetPropertyInt(serializedProducer, "resourceToProduce", (int)resourceType);
+            SetPropertyObject(serializedProducer, "spinPart",
+                FindDeepChild(model.transform, spinPartName));
+            SetPropertyObject(serializedProducer, "pulsePart",
+                FindDeepChild(model.transform, pulsePartName));
+            serializedProducer.ApplyModifiedPropertiesWithoutUndo();
+
+            PrefabUtility.SaveAsPrefabAsset(root, path);
+            Debug.Log("[GameSetup] Постройка настроена: " + objectName +
+                      " (" + type + ", производство " + resourceType + ")");
         }
         finally
         {
-            PrefabUtility.UnloadPrefabContents(root);
+            ClosePrefabRoot(root, loaded);
         }
     }
 
-    private static void CreateWoodBarricadePrefab()
+    private static void CreateWoodenTowerPrefab(GameObject boltPrefab, GameBalanceConfig config)
     {
-        CreateNewBuildingPrefab(
-            WoodBarricadePrefabPath,
-            "WoodBarricade",
-            150f,
-            new Vector3(3.2f, 1.6f, 0.6f),
-            new Vector3(0f, 0.8f, 0f),
-            BuildWoodBarricadeModel);
+        const string objectName = "WoodenTower";
+        GameObject root = OpenOrCreateBuildingRoot(WoodenTowerPrefabPath, objectName, out bool loaded);
+        try
+        {
+            ResetBuildingRoot(root, objectName);
+            AddBoxCollider(root, new Vector3(1.8f, 3.9f, 1.8f), new Vector3(0f, 1.95f, 0f));
+            AddBuildingHealthComponent(root, BuildManager.BuildingType.WoodenTower, config);
+
+            GameObject model = CreateModelRoot(root);
+            TurretParts parts = BuildWoodenTowerModel(model.transform, palette);
+            AddTurretComponent(root, BuildManager.BuildingType.WoodenTower, parts, boltPrefab, config);
+
+            PrefabUtility.SaveAsPrefabAsset(root, WoodenTowerPrefabPath);
+            Debug.Log("[GameSetup] Создана деревянная башня.");
+        }
+        finally
+        {
+            ClosePrefabRoot(root, loaded);
+        }
     }
 
-    private static void CreateReinforcedBarricadePrefab()
+    private static void CreateStoneBarricadePrefab(GameBalanceConfig config)
     {
-        CreateNewBuildingPrefab(
-            ReinforcedBarricadePrefabPath,
-            "ReinforcedBarricade",
-            350f,
-            new Vector3(3.3f, 2.0f, 0.75f),
-            new Vector3(0f, 1.0f, 0f),
-            BuildReinforcedBarricadeModel);
+        const string objectName = "StoneBarricade";
+        GameObject root = OpenOrCreateBuildingRoot(StoneBarricadePrefabPath, objectName, out bool loaded);
+        try
+        {
+            ResetBuildingRoot(root, objectName);
+            AddBoxCollider(root, new Vector3(3.3f, 2.1f, 0.9f), new Vector3(0f, 1.05f, 0f));
+            AddBuildingHealthComponent(root, BuildManager.BuildingType.StoneBarricade, config);
+
+            GameObject model = CreateModelRoot(root);
+            BuildStoneBarricadeModel(model.transform, palette);
+
+            PrefabUtility.SaveAsPrefabAsset(root, StoneBarricadePrefabPath);
+            Debug.Log("[GameSetup] Создана каменная баррикада.");
+        }
+        finally
+        {
+            ClosePrefabRoot(root, loaded);
+        }
     }
 
-    private static void CreateStoneBarricadePrefab()
+    private static void CreateBallistaPrefab(GameObject boltPrefab, GameBalanceConfig config)
     {
-        CreateNewBuildingPrefab(
-            StoneBarricadePrefabPath,
-            "StoneBarricade",
-            600f,
-            new Vector3(3.3f, 2.1f, 0.9f),
-            new Vector3(0f, 1.05f, 0f),
-            BuildStoneBarricadeModel);
+        const string objectName = "Ballista";
+        GameObject root = OpenOrCreateBuildingRoot(BallistaPrefabPath, objectName, out bool loaded);
+        try
+        {
+            ResetBuildingRoot(root, objectName);
+            AddBoxCollider(root, new Vector3(2.6f, 2.6f, 2.8f), new Vector3(0f, 1.3f, 0f));
+            AddBuildingHealthComponent(root, BuildManager.BuildingType.Ballista, config);
+
+            GameObject model = CreateModelRoot(root);
+            TurretParts parts = BuildBallistaModel(model.transform, palette);
+            AddTurretComponent(root, BuildManager.BuildingType.Ballista, parts, boltPrefab, config);
+
+            PrefabUtility.SaveAsPrefabAsset(root, BallistaPrefabPath);
+            Debug.Log("[GameSetup] Создана баллиста.");
+        }
+        finally
+        {
+            ClosePrefabRoot(root, loaded);
+        }
     }
 
-    private static void CreateNewBuildingPrefab(
-        string path,
-        string name,
-        float health,
-        Vector3 colliderSize,
-        Vector3 colliderCenter,
-        Action<Transform, MaterialPalette> builder)
+    private static void CreateSpikeTrapPrefab(GameBalanceConfig config)
     {
-        GameObject root = new GameObject(name);
+        const string objectName = "SpikeTrap";
+        GameObject root = OpenOrCreateBuildingRoot(SpikeTrapPrefabPath, objectName, out bool loaded);
+        try
+        {
+            ResetBuildingRoot(root, objectName);
+            AddBoxCollider(root, new Vector3(2.6f, 0.24f, 2.6f), new Vector3(0f, 0.12f, 0f));
+            BuildingHealth health =
+                AddBuildingHealthComponent(root, BuildManager.BuildingType.SpikeTrap, config);
+            SetBool(health, "blockNavMesh", false);
+
+            GameObject model = CreateModelRoot(root);
+            Transform spikesRoot = BuildSpikeTrapModel(model.transform, palette);
+
+            SpikeTrap trap = root.GetComponent<SpikeTrap>();
+            if (trap == null) trap = root.AddComponent<SpikeTrap>();
+
+            SerializedObject serializedTrap = new SerializedObject(trap);
+            SetPropertyObject(serializedTrap, "spikesRoot", spikesRoot);
+            SetPropertyFloat(serializedTrap, "raisedHeight", 0.55f);
+            SetPropertyFloat(serializedTrap, "raiseSpeed", 9f);
+            serializedTrap.ApplyModifiedPropertiesWithoutUndo();
+
+            PrefabUtility.SaveAsPrefabAsset(root, SpikeTrapPrefabPath);
+            Debug.Log("[GameSetup] Созданы шипы.");
+        }
+        finally
+        {
+            ClosePrefabRoot(root, loaded);
+        }
+    }
+
+    private static void AddTurretComponent(
+        GameObject root,
+        BuildManager.BuildingType type,
+        TurretParts parts,
+        GameObject boltPrefab,
+        GameBalanceConfig config)
+    {
+        CrossbowTurret turret = root.GetComponent<CrossbowTurret>();
+        if (turret == null) turret = root.AddComponent<CrossbowTurret>();
+
+        GameBalanceConfig.BuildingBalance entry = config.GetBuilding(type);
+        SerializedObject serializedTurret = new SerializedObject(turret);
+        SetPropertyObject(serializedTurret, "head", parts.Head);
+        SetPropertyObject(serializedTurret, "muzzle", parts.Muzzle);
+        SetPropertyObject(serializedTurret, "boltPrefab", boltPrefab);
+        SetPropertyFloat(serializedTurret, "range", entry.range);
+        SetPropertyFloat(serializedTurret, "fireInterval", entry.fireInterval);
+        SetPropertyFloat(serializedTurret, "damage", entry.damage);
+        SetPropertyFloat(serializedTurret, "boltSpeed", entry.boltSpeed);
+        SetPropertyFloat(serializedTurret, "rotationSpeed", entry.rotationSpeed);
+        SetPropertyFloat(serializedTurret, "aimTolerance", entry.aimTolerance);
+        serializedTurret.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static GameObject OpenOrCreateBuildingRoot(string path, string objectName, out bool loaded)
+    {
+        if (AssetDatabase.LoadAssetAtPath<GameObject>(path) != null)
+        {
+            loaded = true;
+            return PrefabUtility.LoadPrefabContents(path);
+        }
+
+        loaded = false;
+        return new GameObject(objectName);
+    }
+
+    private static void ClosePrefabRoot(GameObject root, bool loaded)
+    {
+        if (root == null) return;
+
+        if (loaded) PrefabUtility.UnloadPrefabContents(root);
+        else UnityEngine.Object.DestroyImmediate(root);
+    }
+
+    private static void ResetBuildingRoot(GameObject root, string objectName)
+    {
+        root.name = objectName;
         root.tag = "Building";
         root.layer = 0;
+        root.transform.localScale = Vector3.one;
+        root.transform.localRotation = Quaternion.identity;
+        root.transform.localPosition = Vector3.zero;
 
+        CleanupBuildingRoot(root);
+
+        RemoveComponent<BuildingHealth>(root);
+        RemoveComponent<ResourceProducer>(root);
+        RemoveComponent<CrossbowTurret>(root);
+        RemoveComponent<SpikeTrap>(root);
+        RemoveComponent<NavMeshObstacle>(root);
+    }
+
+    private static void RemoveComponent<T>(GameObject root) where T : Component
+    {
+        T[] components = root.GetComponents<T>();
+        foreach (T component in components)
+        {
+            if (component != null) UnityEngine.Object.DestroyImmediate(component);
+        }
+    }
+
+    private static void AddBoxCollider(GameObject root, Vector3 size, Vector3 center)
+    {
         BoxCollider collider = root.AddComponent<BoxCollider>();
-        collider.center = colliderCenter;
-        collider.size = colliderSize;
+        collider.center = center;
+        collider.size = size;
         collider.isTrigger = false;
+    }
 
+    private static BuildingHealth AddBuildingHealthComponent(
+        GameObject root,
+        BuildManager.BuildingType type,
+        GameBalanceConfig config)
+    {
         BuildingHealth buildingHealth = root.AddComponent<BuildingHealth>();
-        SetFloat(buildingHealth, "maxHealth", health);
+        SetInt(buildingHealth, "buildingType", (int)type);
+        GameBalanceConfig.BuildingBalance entry = config.GetBuilding(type);
+        SetBool(buildingHealth, "blockNavMesh", entry.blocksMovement);
+        return buildingHealth;
+    }
 
+    private static GameObject CreateModelRoot(GameObject root)
+    {
         GameObject model = new GameObject("Model");
         model.transform.SetParent(root.transform, false);
-        builder(model.transform, palette);
+        return model;
+    }
 
-        PrefabUtility.SaveAsPrefabAsset(root, path);
-        UnityEngine.Object.DestroyImmediate(root);
-
-        Debug.Log("[GameSetup] Создана постройка: " + name);
+    private static Transform FindDeepChild(Transform root, string childName)
+    {
+        Transform[] children = root.GetComponentsInChildren<Transform>(true);
+        foreach (Transform child in children)
+        {
+            if (child != null && child.name == childName) return child;
+        }
+        return null;
     }
 
     private static void CleanupBuildingRoot(GameObject root)
@@ -793,8 +999,23 @@ public static class GameSetup
         Cylinder(model, "Log2", new Vector3(0.8f, 0.78f, 1.55f), 0.25f, 3.0f, p.Wood, Quaternion.Euler(0f, 0f, 90f));
         Cylinder(model, "Log3", new Vector3(0.8f, 1.28f, 1.55f), 0.25f, 3.0f, p.DarkWood, Quaternion.Euler(0f, 0f, 90f));
 
-        Cylinder(model, "SawBlade", new Vector3(-1.2f, 1.3f, 0.05f), 0.72f, 0.12f, p.Metal, Quaternion.Euler(0f, 0f, 90f));
-        Cylinder(model, "SawHub", new Vector3(-1.2f, 1.3f, 0.05f), 0.22f, 0.5f, p.DarkStone, Quaternion.Euler(0f, 0f, 90f));
+        // Вращающийся узел пилы: локальная ось Y направлена вдоль вала,
+        // поэтому ResourceProducer крутит диск с зубьями вокруг своей оси.
+        GameObject sawBlade = new GameObject("SawBlade");
+        sawBlade.transform.SetParent(model, false);
+        sawBlade.transform.localPosition = new Vector3(-1.2f, 1.3f, 0.05f);
+        sawBlade.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+
+        Cylinder(sawBlade.transform, "Disc", Vector3.zero, 0.68f, 0.12f, p.Metal, Quaternion.identity);
+        Cylinder(sawBlade.transform, "SawHub", Vector3.zero, 0.22f, 0.4f, p.DarkStone, Quaternion.identity);
+
+        for (int i = 0; i < 6; i++)
+        {
+            float angle = i * 60f;
+            Vector3 toothDir = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+            BoxRot(sawBlade.transform, "Tooth" + i, toothDir * 0.72f,
+                new Vector3(0.16f, 0.14f, 0.12f), p.DarkStone, Quaternion.Euler(0f, angle, 0f));
+        }
 
         Box(model, "Bench", new Vector3(-0.3f, 0.55f, 1.45f), new Vector3(1.5f, 0.16f, 0.5f), p.Wood);
     }
@@ -817,6 +1038,16 @@ public static class GameSetup
         Box(model, "CranePostRight", new Vector3(1.4f, 1.3f, 0.8f), new Vector3(0.18f, 2.6f, 0.18f), p.DarkWood);
         Box(model, "CraneBeam", new Vector3(0f, 2.55f, 0.8f), new Vector3(3.2f, 0.18f, 0.18f), p.Wood);
         Box(model, "CraneRope", new Vector3(0f, 1.9f, 0.8f), new Vector3(0.04f, 1.3f, 0.04f), p.Metal);
+
+        // Вертикальное колесо-ворот на балке: локальная ось Y горизонтальна,
+        // поэтому вращение вокруг неё выглядит как вращение ворота.
+        GameObject craneWheel = new GameObject("CraneWheel");
+        craneWheel.transform.SetParent(model, false);
+        craneWheel.transform.localPosition = new Vector3(0.95f, 2.12f, 0.8f);
+        craneWheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+        Box(craneWheel.transform, "SpokeA", Vector3.zero, new Vector3(0.12f, 0.16f, 1.0f), p.Wood);
+        Box(craneWheel.transform, "SpokeB", Vector3.zero, new Vector3(1.0f, 0.16f, 0.12f), p.Wood);
+        Cylinder(craneWheel.transform, "Hub", Vector3.zero, 0.16f, 0.24f, p.Metal, Quaternion.identity);
 
         for (int i = 0; i < 4; i++)
         {
@@ -884,6 +1115,136 @@ public static class GameSetup
 
         Cylinder(model, "SpikeLeft", new Vector3(-1.35f, 2.0f, 0f), 0.12f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, 20f));
         Cylinder(model, "SpikeRight", new Vector3(1.35f, 2.0f, 0f), 0.12f, 0.55f, p.Metal, Quaternion.Euler(0f, 0f, -20f));
+    }
+
+    private static TurretParts BuildWoodenTowerModel(Transform model, MaterialPalette p)
+    {
+        Cylinder(model, "Base", new Vector3(0f, 0.12f, 0f), 0.95f, 0.24f, p.Stone, Quaternion.identity);
+
+        for (int ix = -1; ix <= 1; ix += 2)
+        {
+            for (int iz = -1; iz <= 1; iz += 2)
+            {
+                Box(model, $"Leg_{ix}_{iz}", new Vector3(ix * 0.6f, 1.22f, iz * 0.6f),
+                    new Vector3(0.18f, 2.2f, 0.18f), p.Wood);
+            }
+        }
+
+        BoxRot(model, "BraceFrontA", new Vector3(0f, 1.2f, 0.62f), new Vector3(1.55f, 0.12f, 0.1f), p.DarkWood, Quaternion.Euler(0f, 0f, 35f));
+        BoxRot(model, "BraceFrontB", new Vector3(0f, 1.2f, 0.62f), new Vector3(1.55f, 0.12f, 0.1f), p.DarkWood, Quaternion.Euler(0f, 0f, -35f));
+        BoxRot(model, "BraceBackA", new Vector3(0f, 1.2f, -0.62f), new Vector3(1.55f, 0.12f, 0.1f), p.DarkWood, Quaternion.Euler(0f, 0f, 35f));
+        BoxRot(model, "BraceBackB", new Vector3(0f, 1.2f, -0.62f), new Vector3(1.55f, 0.12f, 0.1f), p.DarkWood, Quaternion.Euler(0f, 0f, -35f));
+
+        Box(model, "Platform", new Vector3(0f, 2.4f, 0f), new Vector3(1.8f, 0.16f, 1.8f), p.Wood);
+        Box(model, "RailFront", new Vector3(0f, 2.68f, 0.86f), new Vector3(1.7f, 0.4f, 0.08f), p.DarkWood);
+        Box(model, "RailBack", new Vector3(0f, 2.68f, -0.86f), new Vector3(1.7f, 0.4f, 0.08f), p.DarkWood);
+        Box(model, "RailLeft", new Vector3(-0.86f, 2.68f, 0f), new Vector3(0.08f, 0.4f, 1.7f), p.DarkWood);
+        Box(model, "RailRight", new Vector3(0.86f, 2.68f, 0f), new Vector3(0.08f, 0.4f, 1.7f), p.DarkWood);
+
+        for (int ix = -1; ix <= 1; ix += 2)
+        {
+            for (int iz = -1; iz <= 1; iz += 2)
+            {
+                Box(model, $"RoofPost_{ix}_{iz}", new Vector3(ix * 0.78f, 3.3f, iz * 0.78f),
+                    new Vector3(0.14f, 1.0f, 0.14f), p.DarkWood);
+            }
+        }
+
+        BoxRot(model, "RoofLeft", new Vector3(-0.52f, 3.94f, 0f), new Vector3(1.3f, 0.16f, 2.15f), p.Roof, Quaternion.Euler(0f, 0f, 24f));
+        BoxRot(model, "RoofRight", new Vector3(0.52f, 3.94f, 0f), new Vector3(1.3f, 0.16f, 2.15f), p.Roof, Quaternion.Euler(0f, 0f, -24f));
+        Box(model, "RoofCap", new Vector3(0f, 4.3f, 0f), new Vector3(0.24f, 0.16f, 2.2f), p.DarkWood);
+
+        return BuildCrossbowHead(model, new Vector3(0f, 2.82f, 0f), 1.05f, p, false);
+    }
+
+    private static TurretParts BuildBallistaModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "Base", new Vector3(0f, 0.16f, 0f), new Vector3(2.1f, 0.32f, 2.3f), p.DarkStone);
+        Box(model, "Deck", new Vector3(0f, 0.38f, 0f), new Vector3(1.8f, 0.14f, 1.9f), p.Wood);
+
+        Cylinder(model, "WheelLeft", new Vector3(-1.18f, 0.45f, 0.35f), 0.45f, 0.22f, p.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(model, "WheelRight", new Vector3(1.18f, 0.45f, 0.35f), 0.45f, 0.22f, p.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+        Box(model, "Axle", new Vector3(0f, 0.45f, 0.35f), new Vector3(2.4f, 0.12f, 0.12f), p.Metal);
+
+        Box(model, "FramePostLeft", new Vector3(-0.62f, 0.95f, -0.25f), new Vector3(0.2f, 1.2f, 0.2f), p.DarkWood);
+        Box(model, "FramePostRight", new Vector3(0.62f, 0.95f, -0.25f), new Vector3(0.2f, 1.2f, 0.2f), p.DarkWood);
+        Box(model, "FrameBeam", new Vector3(0f, 1.45f, -0.25f), new Vector3(1.55f, 0.2f, 0.24f), p.Wood);
+        BoxRot(model, "BraceLeft", new Vector3(-0.86f, 0.88f, -0.25f), new Vector3(1.25f, 0.14f, 0.14f), p.Wood, Quaternion.Euler(0f, 0f, -32f));
+        BoxRot(model, "BraceRight", new Vector3(0.86f, 0.88f, -0.25f), new Vector3(1.25f, 0.14f, 0.14f), p.Wood, Quaternion.Euler(0f, 0f, 32f));
+
+        return BuildCrossbowHead(model, new Vector3(0f, 1.72f, 0.1f), 1.45f, p, true);
+    }
+
+    private static TurretParts BuildCrossbowHead(
+        Transform parent,
+        Vector3 localPosition,
+        float scale,
+        MaterialPalette p,
+        bool heavy)
+    {
+        Transform head = new GameObject("Head").transform;
+        head.SetParent(parent, false);
+        head.localPosition = localPosition;
+        head.localRotation = Quaternion.identity;
+        head.localScale = Vector3.one * scale;
+
+        Box(head, "Body", new Vector3(0f, 0f, 0.15f), new Vector3(0.26f, 0.24f, 1.05f), p.DarkWood);
+        Box(head, "Stock", new Vector3(0f, -0.02f, -0.55f), new Vector3(0.2f, 0.18f, 0.5f), p.Wood);
+        Box(head, "Rail", new Vector3(0f, 0.08f, 0.35f), new Vector3(0.1f, 0.1f, 0.8f), p.Metal);
+
+        if (heavy)
+        {
+            Box(head, "BoltChannel", new Vector3(0f, 0.15f, 0.42f), new Vector3(0.16f, 0.08f, 1.0f), p.Metal);
+            BoxRot(head, "BowLeft", new Vector3(-0.72f, 0f, 0.42f), new Vector3(1.35f, 0.11f, 0.17f), p.Metal, Quaternion.Euler(0f, 17f, 0f));
+            BoxRot(head, "BowRight", new Vector3(0.72f, 0f, 0.42f), new Vector3(1.35f, 0.11f, 0.17f), p.Metal, Quaternion.Euler(0f, -17f, 0f));
+            Cylinder(head, "WinchLeft", new Vector3(-0.34f, -0.02f, -0.28f), 0.14f, 0.28f, p.DarkStone, Quaternion.Euler(0f, 0f, 90f));
+            Cylinder(head, "WinchRight", new Vector3(0.34f, -0.02f, -0.28f), 0.14f, 0.28f, p.DarkStone, Quaternion.Euler(0f, 0f, 90f));
+        }
+        else
+        {
+            BoxRot(head, "BowLeft", new Vector3(-0.48f, 0f, 0.42f), new Vector3(0.9f, 0.08f, 0.13f), p.Metal, Quaternion.Euler(0f, 16f, 0f));
+            BoxRot(head, "BowRight", new Vector3(0.48f, 0f, 0.42f), new Vector3(0.9f, 0.08f, 0.13f), p.Metal, Quaternion.Euler(0f, -16f, 0f));
+        }
+
+        Box(head, "BowGrip", new Vector3(0f, 0f, 0.18f), new Vector3(0.22f, 0.16f, 0.18f), p.Wood);
+
+        Transform muzzle = new GameObject("Muzzle").transform;
+        muzzle.SetParent(head, false);
+        muzzle.localPosition = new Vector3(0f, 0.02f, 0.9f);
+
+        return new TurretParts { Head = head, Muzzle = muzzle };
+    }
+
+    private static Transform BuildSpikeTrapModel(Transform model, MaterialPalette p)
+    {
+        Box(model, "Frame", new Vector3(0f, 0.07f, 0f), new Vector3(2.8f, 0.14f, 2.8f), p.DarkWood);
+        Box(model, "Plate", new Vector3(0f, 0.145f, 0f), new Vector3(2.4f, 0.03f, 2.4f), p.DarkStone);
+        Box(model, "RimFront", new Vector3(0f, 0.1f, 1.36f), new Vector3(2.8f, 0.16f, 0.1f), p.Metal);
+        Box(model, "RimBack", new Vector3(0f, 0.1f, -1.36f), new Vector3(2.8f, 0.16f, 0.1f), p.Metal);
+        Box(model, "RimLeft", new Vector3(-1.36f, 0.1f, 0f), new Vector3(0.1f, 0.16f, 2.8f), p.Metal);
+        Box(model, "RimRight", new Vector3(1.36f, 0.1f, 0f), new Vector3(0.1f, 0.16f, 2.8f), p.Metal);
+
+        GameObject spikes = new GameObject("Spikes");
+        spikes.transform.SetParent(model, false);
+        spikes.transform.localPosition = new Vector3(0f, -0.5f, 0f);
+        spikes.transform.localRotation = Quaternion.identity;
+
+        int index = 0;
+        for (int ix = -1; ix <= 1; ix++)
+        {
+            for (int iz = -1; iz <= 1; iz++)
+            {
+                if (ix == 0 && iz == 0) continue;
+                Cylinder(spikes.transform, "Spike" + index++,
+                    new Vector3(ix * 0.72f, 0.28f, iz * 0.72f),
+                    0.09f, 0.56f, p.Metal, Quaternion.identity);
+            }
+        }
+
+        Cylinder(spikes.transform, "SpikeCenter", new Vector3(0f, 0.28f, 0f),
+            0.11f, 0.62f, p.LightStone, Quaternion.identity);
+
+        return spikes.transform;
     }
 
     private static void CreateCrossbowTurretPrefab(GameObject boltPrefab)
@@ -1028,6 +1389,7 @@ public static class GameSetup
 
         SetupBuildManagerInScene();
         SetupEconomyInScene();
+        SetupBuildZonesInScene();
         SetupPlayerInScene(playerController);
         SetupWaveManagerInScene();
 
@@ -1049,18 +1411,17 @@ public static class GameSetup
 
         SerializedObject serialized = new SerializedObject(buildManager);
 
-        AssignPrefab(serialized, "farmPrefab", FarmPrefabPath);
+        AssignPrefab(serialized, "woodenTowerPrefab", WoodenTowerPrefabPath);
+        AssignPrefab(serialized, "stoneBarricadePrefab", StoneBarricadePrefabPath);
+        AssignPrefab(serialized, "ballistaPrefab", BallistaPrefabPath);
+        AssignPrefab(serialized, "spikeTrapPrefab", SpikeTrapPrefabPath);
         AssignPrefab(serialized, "sawmillPrefab", SawmillPrefabPath);
         AssignPrefab(serialized, "quarryPrefab", QuarryPrefabPath);
-        AssignPrefab(serialized, "woodBarricadePrefab", WoodBarricadePrefabPath);
-        AssignPrefab(serialized, "reinforcedBarricadePrefab", ReinforcedBarricadePrefabPath);
-        AssignPrefab(serialized, "stoneBarricadePrefab", StoneBarricadePrefabPath);
-        AssignPrefab(serialized, "crossbowTurretPrefab", CrossbowTurretPrefabPath);
 
         serialized.ApplyModifiedPropertiesWithoutUndo();
         EditorUtility.SetDirty(buildManager);
 
-        Debug.Log("[GameSetup] BuildManager: назначены префабы всех 7 построек (лесопилка исправлена).");
+        Debug.Log("[GameSetup] BuildManager: назначены префабы всех 6 построек.");
     }
 
     private static void AssignPrefab(SerializedObject serialized, string fieldName, string prefabPath)
@@ -1083,16 +1444,123 @@ public static class GameSetup
     private static void SetupEconomyInScene()
     {
         EconomyManager economy = UnityEngine.Object.FindFirstObjectByType<EconomyManager>();
-        if (economy == null) return;
-
-        economy.Gold = 500;
-        economy.Food = 150;
-        economy.Wood = 300;
-        economy.Stone = 200;
+        if (economy == null)
+        {
+            GameObject holder = new GameObject("_EconomyManager ");
+            economy = holder.AddComponent<EconomyManager>();
+        }
 
         EditorUtility.SetDirty(economy);
 
-        Debug.Log("[GameSetup] Стартовые ресурсы: 500 золота, 150 еды, 300 дерева, 200 камня.");
+        Debug.Log("[GameSetup] EconomyManager настроен: стартовые ресурсы, лимиты склада и " +
+                  "цены берутся из GameBalanceConfig.");
+    }
+
+    // ==========================================================
+    // ПРИРОДНЫЕ ЗОНЫ (ЛЕС / СКАЛЫ)
+    // ==========================================================
+
+    private static void SetupBuildZonesInScene()
+    {
+        EnsureBuildZoneObject(ForestZoneName, BuildZoneKind.Forest,
+            new Vector3(-12f, 0.02f, 12f), ZoneRadius);
+        EnsureBuildZoneObject(RockyZoneName, BuildZoneKind.Rocky,
+            new Vector3(12f, 0.02f, 12f), ZoneRadius);
+
+        Debug.Log("[GameSetup] Зоны строительства добавлены: лесная и скальная.");
+    }
+
+    private static void EnsureBuildZoneObject(
+        string objectName,
+        BuildZoneKind kind,
+        Vector3 position,
+        float radius)
+    {
+        BuildZone existing = null;
+        BuildZone[] zones = UnityEngine.Object.FindObjectsByType<BuildZone>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None);
+        foreach (BuildZone candidate in zones)
+        {
+            if (candidate != null && candidate.Kind == kind)
+            {
+                existing = candidate;
+                break;
+            }
+        }
+
+        GameObject zoneObject = existing != null ? existing.gameObject : new GameObject(objectName);
+        zoneObject.name = objectName;
+        zoneObject.transform.position = position;
+        zoneObject.transform.rotation = Quaternion.identity;
+        zoneObject.transform.localScale = Vector3.one;
+
+        BuildZone zone = zoneObject.GetComponent<BuildZone>();
+        if (zone == null) zone = zoneObject.AddComponent<BuildZone>();
+
+        SerializedObject serialized = new SerializedObject(zone);
+        SerializedProperty kindProperty = serialized.FindProperty("kind");
+        if (kindProperty != null) kindProperty.intValue = (int)kind;
+        SerializedProperty radiusProperty = serialized.FindProperty("radius");
+        if (radiusProperty != null) radiusProperty.floatValue = radius;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+
+        BuildZoneDecor(zoneObject.transform, kind, radius);
+
+        EditorUtility.SetDirty(zone);
+        EditorUtility.SetDirty(zoneObject);
+    }
+
+    private static void BuildZoneDecor(Transform zoneTransform, BuildZoneKind kind, float radius)
+    {
+        Transform previous = zoneTransform.Find("Decor");
+        if (previous != null) UnityEngine.Object.DestroyImmediate(previous.gameObject);
+
+        GameObject decor = new GameObject("Decor");
+        decor.transform.SetParent(zoneTransform, false);
+        decor.transform.localPosition = Vector3.zero;
+        decor.transform.localRotation = Quaternion.identity;
+
+        if (kind == BuildZoneKind.Forest)
+        {
+            const int treeCount = 18;
+            for (int i = 0; i < treeCount; i++)
+            {
+                float angle = (i / (float)treeCount) * Mathf.PI * 2f + Mathf.Sin(i * 12.9898f) * 0.14f;
+                float distance = radius + 1.6f + Mathf.Abs(Mathf.Sin(i * 4.1414f)) * 2.8f;
+                Vector3 local = new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance);
+                float scale = 0.8f + Mathf.Abs(Mathf.Sin(i * 7.13f)) * 0.55f;
+
+                GameObject tree = new GameObject("Tree" + i);
+                tree.transform.SetParent(decor.transform, false);
+                tree.transform.localPosition = local;
+                tree.transform.localRotation = Quaternion.Euler(0f, i * 47f, 0f);
+                tree.transform.localScale = Vector3.one * scale;
+
+                Cylinder(tree.transform, "Trunk", new Vector3(0f, 0.7f, 0f), 0.16f, 1.4f, palette.DarkWood, Quaternion.identity);
+                Cylinder(tree.transform, "CrownLow", new Vector3(0f, 1.55f, 0f), 0.85f, 0.85f, palette.Leaf, Quaternion.identity);
+                Cylinder(tree.transform, "CrownMid", new Vector3(0f, 2.15f, 0f), 0.62f, 0.75f, palette.Leaf, Quaternion.identity);
+                Cylinder(tree.transform, "CrownTop", new Vector3(0f, 2.68f, 0f), 0.38f, 0.68f, palette.Leaf, Quaternion.identity);
+            }
+        }
+        else if (kind == BuildZoneKind.Rocky)
+        {
+            const int rockCount = 16;
+            Material[] rockMaterials = { palette.Stone, palette.DarkStone, palette.LightStone };
+            for (int i = 0; i < rockCount; i++)
+            {
+                float angle = (i / (float)rockCount) * Mathf.PI * 2f + Mathf.Cos(i * 9.731f) * 0.12f;
+                float distance = radius + 1.5f + Mathf.Abs(Mathf.Cos(i * 3.371f)) * 2.6f;
+                Vector3 local = new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance);
+                float size = 1.0f + Mathf.Abs(Mathf.Sin(i * 5.77f)) * 1.1f;
+
+                GameObject rock = BoxRot(decor.transform, "Rock" + i,
+                    local + Vector3.up * (size * 0.32f),
+                    new Vector3(size * 1.25f, size * 0.85f, size),
+                    rockMaterials[i % rockMaterials.Length],
+                    Quaternion.Euler(Mathf.Sin(i * 2.1f) * 12f, i * 53f, Mathf.Cos(i * 1.7f) * 10f));
+                rock.name = "Rock" + i;
+            }
+        }
     }
 
     private static void SetupPlayerInScene(AnimatorController playerController)
@@ -1376,6 +1844,56 @@ public static class GameSetup
 
         property.intValue = value;
         serialized.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static void SetBool(UnityEngine.Object target, string fieldName, bool value)
+    {
+        SerializedObject serialized = new SerializedObject(target);
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            Debug.LogWarning($"[GameSetup] Поле {fieldName} не найдено у {target.GetType().Name}");
+            return;
+        }
+
+        property.boolValue = value;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    private static void SetPropertyInt(SerializedObject serialized, string fieldName, int value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле " + fieldName +
+                                " у " + serialized.targetObject.GetType().Name);
+        }
+
+        property.intValue = value;
+    }
+
+    private static void SetPropertyFloat(SerializedObject serialized, string fieldName, float value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле " + fieldName +
+                                " у " + serialized.targetObject.GetType().Name);
+        }
+
+        property.floatValue = value;
+    }
+
+    private static void SetPropertyObject(SerializedObject serialized, string fieldName, UnityEngine.Object value)
+    {
+        SerializedProperty property = serialized.FindProperty(fieldName);
+        if (property == null)
+        {
+            throw new Exception("Не найдено поле " + fieldName +
+                                " у " + serialized.targetObject.GetType().Name);
+        }
+
+        property.objectReferenceValue = value;
     }
 
     private static void SetFloat(SerializedObject serialized, string fieldName, float value)

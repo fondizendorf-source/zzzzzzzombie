@@ -112,7 +112,7 @@ public class ThrowingKnifeSystem : MonoBehaviour
 
         if (Time.time < nextThrowTime) return;
 
-        if (Input.GetMouseButtonDown(1))
+        if (Input.GetMouseButtonDown(1) || (MobileBuild.IsMobile && MobileInput.ConsumeKnife()))
         {
             Throw();
         }

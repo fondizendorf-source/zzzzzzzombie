@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 /// <summary>
 /// Единая точка управления временем игры.
@@ -12,8 +14,12 @@ public static class GameTime
 
     private static float hitStopEnd;
     private static float hitStopScale = 0.06f;
+    private static bool lastPausedState;
 
     public static bool IsPaused => PauseOwners.Count > 0;
+
+    /// <summary>Called whenever the modal pause state changes.</summary>
+    public static event Action<bool> PauseChanged;
 
     /// <summary>Сколько владельцев паузы сейчас открыто (для отладки/тестов).</summary>
     public static int PauseCount => PauseOwners.Count;
@@ -45,9 +51,17 @@ public static class GameTime
 
     public static void ClearPauses()
     {
+        bool wasPaused = lastPausedState || PauseOwners.Count > 0;
         PauseOwners.Clear();
         hitStopEnd = 0f;
         Time.timeScale = 1f;
+        lastPausedState = false;
+
+        if (wasPaused)
+        {
+            try { PauseChanged?.Invoke(false); }
+            catch (Exception exception) { Debug.LogException(exception); }
+        }
     }
 
     /// <summary>Короткое замедление на попадании. Не срабатывает на паузе.</summary>
@@ -79,13 +93,22 @@ public static class GameTime
 
     private static void Apply()
     {
-        if (IsPaused)
+        bool paused = IsPaused;
+
+        if (paused)
         {
             Time.timeScale = 0f;
-            return;
+        }
+        else
+        {
+            Time.timeScale = Time.unscaledTime < hitStopEnd ? hitStopScale : 1f;
         }
 
-        Time.timeScale = Time.unscaledTime < hitStopEnd ? hitStopScale : 1f;
+        if (paused == lastPausedState) return;
+        lastPausedState = paused;
+
+        try { PauseChanged?.Invoke(paused); }
+        catch (Exception exception) { Debug.LogException(exception); }
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -93,6 +116,7 @@ public static class GameTime
     {
         PauseOwners.Clear();
         hitStopEnd = 0f;
+        lastPausedState = false;
         Time.timeScale = 1f;
     }
 

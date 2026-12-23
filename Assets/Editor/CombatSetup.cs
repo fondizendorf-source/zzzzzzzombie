@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Настройка боевой системы: широкие удары разными стилями, четыре вида оружия,
+/// Настройка боевой системы: широкие удары разными стилями, пять видов оружия,
 /// камера за мышью. Запуск: Tools/Zombie Game/Setup Combat
 /// или Unity -batchmode -quit -executeMethod CombatSetup.Run
 /// </summary>
@@ -445,7 +445,7 @@ public static class CombatSetup
         SerializedProperty weapons = serializedWeapon.FindProperty("weapons");
         if (weapons == null) throw new Exception("У WeaponSystem нет поля weapons");
 
-        weapons.arraySize = 4;
+        weapons.arraySize = 5;
 
         SetWeapon(weapons.GetArrayElementAtIndex(0), "Меч", sword,
             50f, 2.4f, 0.55f, 160f, (int)PlayerAnimation.AttackStyle.OneHanded,
@@ -462,6 +462,8 @@ public static class CombatSetup
         SetWeapon(weapons.GetArrayElementAtIndex(3), "Боевой молот", warhammer,
             125f, 2.7f, 1.15f, 220f, (int)PlayerAnimation.AttackStyle.TwoHanded,
             new Vector3(0f, 0.05f, 0f), new Vector3(0f, 0f, 90f), new Vector3(1f, 0.85f, 1f));
+
+        SetBow(weapons.GetArrayElementAtIndex(4));
 
         serializedWeapon.ApplyModifiedPropertiesWithoutUndo();
         EditorUtility.SetDirty(weaponSystem);
@@ -509,6 +511,9 @@ public static class CombatSetup
     {
         element.FindPropertyRelative("displayName").stringValue = displayName;
         element.FindPropertyRelative("modelPrefab").objectReferenceValue = prefab;
+        element.FindPropertyRelative("modelKind").enumValueIndex =
+            (int)WeaponSystem.WeaponModelKind.Prefab;
+        element.FindPropertyRelative("ranged").boolValue = false;
         element.FindPropertyRelative("damage").floatValue = damage;
         element.FindPropertyRelative("hitRadius").floatValue = radius;
         element.FindPropertyRelative("attackCooldown").floatValue = cooldown;
@@ -518,6 +523,62 @@ public static class CombatSetup
         element.FindPropertyRelative("gripLocalEuler").vector3Value = gripEuler;
         element.FindPropertyRelative("gripRoll").floatValue = 90f;
         element.FindPropertyRelative("gripLocalScale").vector3Value = gripScale;
+    }
+
+    private static void SetBow(SerializedProperty element)
+    {
+        element.FindPropertyRelative("displayName").stringValue = "Лук";
+        element.FindPropertyRelative("modelPrefab").objectReferenceValue = null;
+        element.FindPropertyRelative("modelKind").enumValueIndex =
+            (int)WeaponSystem.WeaponModelKind.ProceduralBow;
+        element.FindPropertyRelative("damage").floatValue = 85f;
+        element.FindPropertyRelative("hitRadius").floatValue = 2.4f;
+        element.FindPropertyRelative("attackCooldown").floatValue = 0.72f;
+        element.FindPropertyRelative("attackArc").floatValue = 360f;
+        element.FindPropertyRelative("attackStyle").enumValueIndex =
+            (int)PlayerAnimation.AttackStyle.Bow;
+        element.FindPropertyRelative("damageType").enumValueIndex = (int)DamageType.Piercing;
+        element.FindPropertyRelative("maxTargets").intValue = 1;
+        element.FindPropertyRelative("spinAttack").boolValue = false;
+        element.FindPropertyRelative("spinOnFinisher").boolValue = false;
+        element.FindPropertyRelative("armorPierce").floatValue = 0.25f;
+        element.FindPropertyRelative("shieldPierce").floatValue = 0.5f;
+        element.FindPropertyRelative("comboResetWindow").floatValue = 1.8f;
+        element.FindPropertyRelative("finisherDamageMultiplier").floatValue = 1.35f;
+        element.FindPropertyRelative("ranged").boolValue = true;
+        element.FindPropertyRelative("projectileSpeed").floatValue = 48f;
+        element.FindPropertyRelative("projectileLifetime").floatValue = 4f;
+        element.FindPropertyRelative("projectileGravity").floatValue = 0.12f;
+        element.FindPropertyRelative("projectilesPerShot").intValue = 1;
+        element.FindPropertyRelative("projectileSpread").floatValue = 0f;
+        element.FindPropertyRelative("projectileArmorPierce").floatValue = 0.25f;
+        element.FindPropertyRelative("gripLocalPosition").vector3Value = new Vector3(0f, 0.05f, 0.12f);
+        element.FindPropertyRelative("gripLocalEuler").vector3Value = Vector3.zero;
+        element.FindPropertyRelative("gripRoll").floatValue = 0f;
+        element.FindPropertyRelative("gripLocalScale").vector3Value = Vector3.one;
+
+        // Полный набор шагов, чтобы лук работал и после повторного запуска
+        // CombatSetup без обязательного запуска CombatProgressionSetup.
+        SerializedProperty combo = element.FindPropertyRelative("combo");
+        combo.arraySize = 3;
+        SetComboStep(combo.GetArrayElementAtIndex(0), "Combo1", "быстрый выстрел",
+            1.00f, 1.00f, 1.00f, 0.90f, 1.00f);
+        SetComboStep(combo.GetArrayElementAtIndex(1), "Combo2", "точный выстрел",
+            1.05f, 1.00f, 1.00f, 0.95f, 0.90f);
+        SetComboStep(combo.GetArrayElementAtIndex(2), "Combo3", "пробивающий финишер",
+            1.30f, 1.00f, 1.00f, 1.05f, 1.00f);
+    }
+
+    private static void SetComboStep(SerializedProperty step, string trigger, string description,
+        float damage, float radius, float arc, float stagger, float cooldown)
+    {
+        step.FindPropertyRelative("animationTrigger").stringValue = trigger;
+        step.FindPropertyRelative("description").stringValue = description;
+        step.FindPropertyRelative("damageMultiplier").floatValue = damage;
+        step.FindPropertyRelative("radiusMultiplier").floatValue = radius;
+        step.FindPropertyRelative("arcMultiplier").floatValue = arc;
+        step.FindPropertyRelative("staggerMultiplier").floatValue = stagger;
+        step.FindPropertyRelative("cooldownMultiplier").floatValue = cooldown;
     }
 
     // ==========================================================

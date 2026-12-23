@@ -19,6 +19,10 @@ public class WeaponHUD : MonoBehaviour
 
     private static WeaponHUD instance;
 
+    // Z/X/C/V/F вместо F1–F5: функциональные клавиши зарезервированы браузером
+    // и ОС (требование Яндекса 1.6.2.6).
+    private static readonly string[] WeaponKeys = { "Z", "X", "C", "V", "F" };
+
     private Font uiFont;
     private Text titleText;
     private Text hintText;
@@ -33,6 +37,8 @@ public class WeaponHUD : MonoBehaviour
     private bool lastLocked;
     private int builtWeaponCount = -1;
     private int lastUpgrades = -1;
+    private int lastLanguageVersion = -1;
+    private int lastBuffVersion = -1;
 
     private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.72f);
     private static readonly Color SelectedColor = new Color(0.16f, 0.48f, 0.24f, 0.95f);
@@ -70,8 +76,16 @@ public class WeaponHUD : MonoBehaviour
 
         if (weaponSystem == null || weaponSystem.Weapons == null || weaponSystem.Weapons.Length == 0)
         {
-            if (hintText != null) hintText.text = "Оружие не найдено";
+            if (hintText != null) hintText.text = Localization.T("Оружие не найдено");
             return;
+        }
+
+        if (lastLanguageVersion != Localization.Version)
+        {
+            lastLanguageVersion = Localization.Version;
+            lastIndex = int.MinValue;
+            lastUpgrades = -1;
+            lastBuffVersion = -1;
         }
 
         if (weaponSystem.Weapons.Length != builtWeaponCount)
@@ -81,11 +95,13 @@ public class WeaponHUD : MonoBehaviour
 
         bool locked = !weaponSystem.CanSelectWeapon;
 
-        if (locked != lastLocked || weaponSystem.CurrentIndex != lastIndex || UpgradeSystem.TotalUpgrades != lastUpgrades)
+        if (locked != lastLocked || weaponSystem.CurrentIndex != lastIndex ||
+            UpgradeSystem.TotalUpgrades != lastUpgrades || PlayerBuffs.Version != lastBuffVersion)
         {
             lastLocked = locked;
             lastIndex = weaponSystem.CurrentIndex;
             lastUpgrades = UpgradeSystem.TotalUpgrades;
+            lastBuffVersion = PlayerBuffs.Version;
             RefreshRows(locked);
         }
     }
@@ -108,8 +124,9 @@ public class WeaponHUD : MonoBehaviour
         panel.anchorMin = new Vector2(1f, 1f);
         panel.anchorMax = new Vector2(1f, 1f);
         panel.pivot = new Vector2(1f, 1f);
-        panel.sizeDelta = new Vector2(680f, 330f);
-        panel.anchoredPosition = new Vector2(-20f, -20f);
+        panel.sizeDelta = new Vector2(680f, 420f);
+        // Ниже панели волн: на узком окне они иначе перекрывают друг друга.
+        panel.anchoredPosition = new Vector2(-20f, -132f);
 
         panelBackground = panel.gameObject.AddComponent<Image>();
         panelBackground.color = PanelColor;
@@ -129,7 +146,7 @@ public class WeaponHUD : MonoBehaviour
         titleText.color = Color.white;
         titleText.horizontalOverflow = HorizontalWrapMode.Overflow;
         titleText.verticalOverflow = VerticalWrapMode.Overflow;
-        titleText.text = "ОРУЖИЕ";
+        titleText.text = Localization.T("ОРУЖИЕ");
 
         RectTransform hintRect = CreateRect("Hint", panel);
         hintRect.anchorMin = new Vector2(0f, 0f);
@@ -145,14 +162,14 @@ public class WeaponHUD : MonoBehaviour
         hintText.color = new Color(1f, 1f, 1f, 0.7f);
         hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
         hintText.verticalOverflow = VerticalWrapMode.Overflow;
-        hintText.text = "F1–F4 — выбор до первой волны";
+        hintText.text = Localization.T("Z / X / C / V / F — выбор до первой волны");
 
         RectTransform roleRect = CreateRect("Role", panel);
         roleRect.anchorMin = new Vector2(0f, 1f);
         roleRect.anchorMax = new Vector2(1f, 1f);
         roleRect.pivot = new Vector2(0.5f, 1f);
-        roleRect.sizeDelta = new Vector2(-24f, 58f);
-        roleRect.anchoredPosition = new Vector2(0f, -212f);
+        roleRect.sizeDelta = new Vector2(-24f, 64f);
+        roleRect.anchoredPosition = new Vector2(0f, -252f);
 
         roleText = roleRect.gameObject.AddComponent<Text>();
         roleText.font = uiFont;
@@ -210,6 +227,7 @@ public class WeaponHUD : MonoBehaviour
         }
 
         lastIndex = int.MinValue;
+        lastBuffVersion = PlayerBuffs.Version;
         RefreshRows(!weaponSystem.CanSelectWeapon);
     }
 
@@ -222,21 +240,21 @@ public class WeaponHUD : MonoBehaviour
 
         if (milestone)
         {
-            titleText.text = "ОРУЖИЕ — СМЕНА ДОСТУПНА";
+            titleText.text = Localization.T("ОРУЖИЕ — СМЕНА ДОСТУПНА");
             titleText.color = new Color(0.55f, 0.85f, 1f);
-            hintText.text = "F1–F4 — сменить до следующей волны";
+            hintText.text = Localization.T("Z / X / C / V / F — сменить до следующей волны");
         }
         else if (beforeFirstWave && !locked)
         {
-            titleText.text = "ОРУЖИЕ — ВЫБЕРИ ДО БОЯ";
+            titleText.text = Localization.T("ОРУЖИЕ — ВЫБЕРИ ДО БОЯ");
             titleText.color = Color.white;
-            hintText.text = "F1–F4 — выбор до первой волны";
+            hintText.text = Localization.T("Z / X / C / V / F — выбор до первой волны");
         }
         else
         {
-            titleText.text = "ОРУЖИЕ — ВЫБОР ЗАКРЫТ";
+            titleText.text = Localization.T("ОРУЖИЕ — ВЫБОР ЗАКРЫТ");
             titleText.color = new Color(1f, 0.55f, 0.55f);
-            hintText.text = "Следующая смена — после 10-й волны";
+            hintText.text = Localization.T("Следующая смена — после 10-й волны");
         }
 
         int count = Mathf.Min(rowTexts.Count, weaponSystem.Weapons.Length);
@@ -256,22 +274,37 @@ public class WeaponHUD : MonoBehaviour
                 ? Color.white
                 : new Color(1f, 1f, 1f, locked ? 0.45f : 0.82f);
 
-            rowTexts[i].text = $"[F{i + 1}] {definition.displayName}" +
-                               (string.IsNullOrEmpty(definition.roleName) ? string.Empty : " «" + definition.roleName + "»") +
-                               $"   <color={DamageTypeInfo.ColorHex(definition.damageType)}>{DamageTypeInfo.Name(definition.damageType)}</color>   " +
-                               $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м   " +
-                               $"{weaponSystem.GetTargetsText(i)}" +
-                               (definition.spinAttack ? "   <color=#FFC85A>вихрь</color>" : string.Empty);
+            string stats = definition.ranged
+                ? $"урон {weaponSystem.GetEffectiveDamage(i):0}   " +
+                  Localization.T("дальний бой") + "   " + Localization.T("стрелы")
+                : $"урон {weaponSystem.GetEffectiveDamage(i):0}   " +
+                  $"радиус {weaponSystem.GetEffectiveRadius(i):0.0} м   " +
+                  weaponSystem.GetTargetsText(i);
+
+            rowTexts[i].text = Localization.T(
+                $"[{WeaponKeys[i]}] {definition.displayName}" +
+                (string.IsNullOrEmpty(definition.roleName) ? string.Empty : " «" + definition.roleName + "»") +
+                $"   <color={DamageTypeInfo.ColorHex(definition.damageType)}>{DamageTypeInfo.Name(definition.damageType)}</color>   " +
+                stats +
+                (definition.spinAttack ? "   <color=#FFC85A>вихрь</color>" : string.Empty));
         }
 
         WeaponSystem.WeaponDefinition selectedDefinition = weaponSystem.CurrentWeapon;
         if (roleText != null)
         {
-            roleText.text = selectedDefinition != null
-                ? "<b>Роль: " + (string.IsNullOrEmpty(selectedDefinition.roleName)
+            if (selectedDefinition == null)
+            {
+                roleText.text = string.Empty;
+            }
+            else
+            {
+                string roleName = string.IsNullOrEmpty(selectedDefinition.roleName)
                     ? selectedDefinition.displayName
-                    : selectedDefinition.roleName) + "</b>\n" + selectedDefinition.roleDescription
-                : string.Empty;
+                    : selectedDefinition.roleName;
+
+                roleText.text = "<b>" + Localization.T("Роль: ") + Localization.T(roleName) + "</b>\n" +
+                                Localization.T(selectedDefinition.roleDescription);
+            }
         }
     }
 
@@ -284,17 +317,6 @@ public class WeaponHUD : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

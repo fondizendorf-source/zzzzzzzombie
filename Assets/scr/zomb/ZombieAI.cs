@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.AI;
 
 /// <summary>
-/// Поведение зомби: идёт к ближайшей постройке, иначе к игроку, бьёт в упор.
-/// Умеет входить в стан при получении урона и проигрывать анимации.
+/// Поведение зомби: идёт к игроку по навмешу, обходя постройки; если путь
+/// перекрыт — атакует блокирующую постройку. Бруты целенаправленно ломают
+/// баррикады рядом с собой. Умеет входить в стан, замедляться и держать дистанцию.
 /// </summary>
 public class ZombieAI : MonoBehaviour
 {
@@ -17,9 +18,12 @@ public class ZombieAI : MonoBehaviour
 
     private NavMeshAgent agent;
     private Animator animator;
+    private EnemyHealth health;
+    private ZombieVariant variant;
 
     private Transform currentTarget;
     private Collider targetCollider;
+    private BuildingHealth targetBuilding;
     private float nextAttackTime;
     private float nextTargetSearchTime;
     private float nextBuildingCheckTime;
@@ -28,6 +32,11 @@ public class ZombieAI : MonoBehaviour
     private float pendingHitTime;
     private Transform pendingTarget;
     private Collider pendingCollider;
+    private BuildingHealth pendingBuilding;
+
+    private NavMeshPath navPath;
+    private bool pathBlocked;
+    private bool externalOverride;
 
     /// <summary>Текущая цель зомби (игрок или постройка) — для проверок.</summary>
     public Transform CurrentTarget => currentTarget;
@@ -35,16 +44,31 @@ public class ZombieAI : MonoBehaviour
     /// <summary>Идёт ли сейчас замах перед ударом.</summary>
     public bool IsAttackPending => attackPending;
 
+    /// <summary>Атакует ли зомби постройку прямо сейчас.</summary>
+    public bool IsTargetingBuilding => TargetBuilding != null &&
+                                       (currentTarget == TargetBuilding.transform || pendingTarget == TargetBuilding.transform);
+
+    public BuildingHealth TargetBuilding
+    {
+        get
+        {
+            if (targetBuilding == null || targetBuilding.IsDestroyed) return null;
+            return targetBuilding;
+        }
+    }
+
+    /// <summary>Путь к игроку перекрыт (частичный/невалидный путь или преграда).</summary>
+    public bool IsPathBlocked => pathBlocked;
+
     private readonly Collider[] buildingOverlap = new Collider[8];
 
     private bool isDead = false;
     private float stunUntil = 0f;
 
-    // Дистанция, которую зомби предпочитает держать (плевун). 0 — обычный ближний бой.
+    private float baseAgentSpeed;
     private float preferredDistance = 0f;
     private bool holdPosition = false;
 
-    // Кэш параметров аниматора, чтобы не сыпать предупреждениями
     private static readonly int SpeedHash = Animator.StringToHash("Speed");
     private static readonly int AttackHash = Animator.StringToHash("Attack");
     private bool hasSpeedParam;
@@ -53,10 +77,25 @@ public class ZombieAI : MonoBehaviour
     public bool IsDead => isDead;
     public bool IsStunned => Time.time < stunUntil;
 
+    private static GameBalanceConfig Config => GameBalanceConfig.Load();
+
+    private bool IsBrute
+    {
+        get
+        {
+            if (variant == null) variant = GetComponent<ZombieVariant>();
+            return variant != null && variant.Type == ZombieArchetype.Brute;
+        }
+    }
+
     void Start()
     {
         agent = GetComponent<NavMeshAgent>();
         animator = GetComponentInChildren<Animator>();
+        health = GetComponent<EnemyHealth>();
+
+        if (baseAgentSpeed <= 0f && agent != null) baseAgentSpeed = agent.speed;
+        ApplySlowSpeed();
 
         CacheAnimatorParameters();
 
@@ -80,12 +119,21 @@ public class ZombieAI : MonoBehaviour
         if (isDead) return;
         if (GameTime.IsPaused) return;
 
+        if (targetBuilding != null && targetBuilding.IsDestroyed)
+        {
+            targetBuilding = null;
+            currentTarget = null;
+            targetCollider = null;
+        }
+
         // Стан: зомби замирает на месте, анимация останавливается
         if (IsStunned)
         {
             SetAnimationSpeed(0f);
             return;
         }
+
+        ApplySlowSpeed();
 
         // Удар уже начался: ждём момент попадания по анимации и не двигаемся
         if (attackPending)
@@ -99,7 +147,6 @@ public class ZombieAI : MonoBehaviour
             agent.isStopped = false;
         }
 
-        // Если здания нет (сломали), ищем новое
         if (currentTarget == null)
         {
             if (agent != null && agent.enabled && agent.isOnNavMesh)
@@ -109,7 +156,6 @@ public class ZombieAI : MonoBehaviour
             FindNewTarget();
         }
 
-        // Периодически (а не каждый 30-й кадр) ищем цель заново
         if (Time.time >= nextTargetSearchTime)
         {
             nextTargetSearchTime = Time.time + 0.4f;
@@ -174,8 +220,8 @@ public class ZombieAI : MonoBehaviour
         pendingHitTime = Time.time + Mathf.Max(0.05f, attackWindup);
         pendingTarget = currentTarget;
         pendingCollider = targetCollider;
+        pendingBuilding = targetBuilding;
 
-        // На замахе зомби стоит на месте, иначе удар «уезжает» от цели.
         if (agent != null && agent.enabled && agent.isOnNavMesh)
         {
             agent.isStopped = true;
@@ -209,10 +255,12 @@ public class ZombieAI : MonoBehaviour
     {
         Transform target = pendingTarget;
         Collider collider = pendingCollider;
+        BuildingHealth buildingPending = pendingBuilding;
 
         attackPending = false;
         pendingTarget = null;
         pendingCollider = null;
+        pendingBuilding = null;
 
         ResumeAgent();
 
@@ -220,6 +268,7 @@ public class ZombieAI : MonoBehaviour
         {
             currentTarget = null;
             targetCollider = null;
+            targetBuilding = null;
             return;
         }
 
@@ -227,17 +276,29 @@ public class ZombieAI : MonoBehaviour
             ? Vector3.Distance(transform.position + Vector3.up * 0.9f, collider.ClosestPoint(transform.position + Vector3.up * 0.9f))
             : Vector3.Distance(transform.position, target.position);
 
-        BuildingHealth targetBuilding = target.GetComponent<BuildingHealth>();
-        if (targetBuilding != null)
+        BuildingHealth targetBuildingComp = target.GetComponent<BuildingHealth>();
+        if (targetBuildingComp == null) targetBuildingComp = buildingPending;
+
+        if (targetBuildingComp != null)
         {
-            if (targetBuilding.IsDestroyed || distance > attackDistance + 0.7f)
+            if (targetBuildingComp.IsDestroyed || distance > attackDistance + 0.7f)
             {
                 currentTarget = null;
                 targetCollider = null;
+                targetBuilding = null;
                 return;
             }
 
-            targetBuilding.TakeDamage(damage);
+            float buildingDamage = damage;
+            if (IsBrute)
+            {
+                float mult = targetBuildingComp.Kind == BuildManager.BuildingType.StoneBarricade
+                    ? Config.bruteBarricadeDamageMultiplier
+                    : Config.bruteBuildingDamageMultiplier;
+                buildingDamage *= Mathf.Max(1f, mult);
+            }
+
+            targetBuildingComp.TakeDamage(buildingDamage);
             return;
         }
 
@@ -248,6 +309,7 @@ public class ZombieAI : MonoBehaviour
         {
             currentTarget = null;
             targetCollider = null;
+            targetBuilding = null;
             return;
         }
 
@@ -261,6 +323,7 @@ public class ZombieAI : MonoBehaviour
         attackPending = false;
         pendingTarget = null;
         pendingCollider = null;
+        pendingBuilding = null;
         ResumeAgent();
     }
 
@@ -297,7 +360,7 @@ public class ZombieAI : MonoBehaviour
     {
         if (currentTarget == null) return transform.position;
 
-        BuildingHealth building = currentTarget.GetComponent<BuildingHealth>();
+        BuildingHealth building = targetBuilding != null ? targetBuilding : currentTarget.GetComponent<BuildingHealth>();
         if (building != null && targetCollider != null)
         {
             Vector3 closest = targetCollider.ClosestPoint(transform.position);
@@ -316,7 +379,8 @@ public class ZombieAI : MonoBehaviour
 
     /// <summary>
     /// Страховка на случай, если навмеш не успел обновиться: если зомби оказался
-    /// внутри постройки, выталкивает его наружу на ближайшую точку навмеша.
+    /// внутри блокирующей постройки, выталкивает его наружу. Шипы не блокируют
+    /// движение и игнорируются.
     /// </summary>
     private void KeepOutOfBuildings()
     {
@@ -337,9 +401,8 @@ public class ZombieAI : MonoBehaviour
             if (collider == null) continue;
 
             BuildingHealth building = collider.GetComponentInParent<BuildingHealth>();
-            if (building == null) continue;
+            if (building == null || !building.BlocksMovement) continue;
 
-            // ClosestPoint возвращает саму точку, только если она внутри коллайдера.
             Vector3 closest = collider.ClosestPoint(chest);
             if ((closest - chest).sqrMagnitude > 0.0025f) continue;
 
@@ -377,30 +440,73 @@ public class ZombieAI : MonoBehaviour
 
     void FindNewTarget()
     {
-        GameObject player = GameObject.FindGameObjectWithTag("Player");
-
-        if (player != null)
+        if (externalOverride)
         {
-            PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
-            if (playerHealth != null && playerHealth.IsDead) player = null;
+            if (currentTarget != null && (targetBuilding == null || !targetBuilding.IsDestroyed))
+            {
+                return;
+            }
+
+            externalOverride = false;
+        }
+
+        GameObject player = FindPlayer();
+        GameBalanceConfig config = Config;
+
+        if (IsBrute)
+        {
+            BuildingHealth barricade = FindNearestBarricade(config.bruteBarricadeAggroRange);
+            if (barricade != null)
+            {
+                pathBlocked = true;
+                SetBuildingTarget(barricade);
+                return;
+            }
         }
 
         if (player != null)
         {
-            // Сначала проверяем, не перекрывает ли путь к игроку постройка.
-            // Если перекрывает — ломаем именно её; иначе идём прямо к игроку.
-            BuildingHealth blocker = FindBlockingBuilding(player.transform);
-            if (blocker != null)
+            bool hasNavAgent = agent != null && agent.enabled && agent.isOnNavMesh;
+
+            if (hasNavAgent)
             {
-                SetBuildingTarget(blocker);
+                // Если навмеш может провести зомби к игроку в обход построек —
+                // идём к игроку. Если путь неполный/невалидный — ломаем преграду.
+                bool complete = EvaluatePathTo(player.transform);
+                if (complete)
+                {
+                    pathBlocked = false;
+                    SetPlayerTarget(player);
+                    return;
+                }
+
+                pathBlocked = true;
+                BuildingHealth blocker = FindBlockerOnPath(player.transform);
+                if (blocker != null)
+                {
+                    SetBuildingTarget(blocker);
+                    return;
+                }
+
+                SetPlayerTarget(player);
                 return;
             }
 
+            // Вне навмеша (тесты/особые случаи): прямая проверка луча.
+            BuildingHealth fallbackBlocker = FindBlockingBuilding(player.transform);
+            if (fallbackBlocker != null)
+            {
+                pathBlocked = true;
+                SetBuildingTarget(fallbackBlocker);
+                return;
+            }
+
+            pathBlocked = false;
             SetPlayerTarget(player);
             return;
         }
 
-        // Игрока нет (мягкий рестарт/особый режим) — идём к ближайшей постройке.
+        pathBlocked = false;
         BuildingHealth closestBuilding = FindNearestBuilding();
         if (closestBuilding != null)
         {
@@ -408,10 +514,64 @@ public class ZombieAI : MonoBehaviour
         }
     }
 
+    private GameObject FindPlayer()
+    {
+        GameObject player = GameObject.FindGameObjectWithTag("Player");
+        if (player != null)
+        {
+            PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
+            if (playerHealth != null && playerHealth.IsDead) return null;
+        }
+        return player;
+    }
+
     /// <summary>
-    /// Ищет постройку, которая пересекает прямую от зомби к игроку.
-    /// Именно она мешает дойти, поэтому её и нужно разрушить.
+    /// Проверяет, можно ли пройти к цели по навмешу, обходя постройки.
+    /// PathComplete — путь в обход есть; Partial/Invalid — путь перекрыт.
     /// </summary>
+    private bool EvaluatePathTo(Transform player)
+    {
+        if (agent == null) agent = GetComponent<NavMeshAgent>();
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh) return false;
+
+        if (navPath == null) navPath = new NavMeshPath();
+
+        bool calculated = NavMesh.CalculatePath(transform.position, player.position, agent.areaMask, navPath);
+        return calculated && navPath.status == NavMeshPathStatus.PathComplete;
+    }
+
+    /// <summary>Ищет постройку, перекрывающую путь (по лучу или у конца неполного пути).</summary>
+    private BuildingHealth FindBlockerOnPath(Transform player)
+    {
+        BuildingHealth direct = FindBlockingBuilding(player);
+        if (direct != null) return direct;
+
+        if (navPath == null || navPath.corners == null || navPath.corners.Length == 0) return null;
+
+        Vector3 probe = navPath.corners[navPath.corners.Length - 1];
+        BuildingHealth best = null;
+        float bestSqr = 25f; // в пределах 5 м от тупика частичного пути
+
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed || !building.BlocksMovement) continue;
+
+            Collider collider = building.GetComponent<Collider>();
+            if (collider == null) collider = building.GetComponentInChildren<Collider>();
+            Vector3 closest = collider != null ? collider.ClosestPoint(probe) : building.transform.position;
+            float sqr = (closest - probe).sqrMagnitude;
+            if (sqr < bestSqr)
+            {
+                bestSqr = sqr;
+                best = building;
+            }
+        }
+
+        return best;
+    }
+
     private BuildingHealth FindBlockingBuilding(Transform player)
     {
         Vector3 origin = transform.position + Vector3.up * 1.0f;
@@ -426,12 +586,14 @@ public class ZombieAI : MonoBehaviour
         BuildingHealth best = null;
         float bestDistance = distanceToPlayer;
 
-        BuildingHealth[] buildings = FindObjectsByType<BuildingHealth>(FindObjectsSortMode.None);
-        foreach (BuildingHealth building in buildings)
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
         {
-            if (building == null || building.IsDestroyed) continue;
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed || !building.BlocksMovement) continue;
 
             Collider collider = building.GetComponent<Collider>();
+            if (collider == null) collider = building.GetComponentInChildren<Collider>();
             if (collider == null) continue;
 
             Bounds bounds = collider.bounds;
@@ -439,8 +601,6 @@ public class ZombieAI : MonoBehaviour
 
             Ray ray = new Ray(origin, direction);
             if (!bounds.IntersectRay(ray, out float hitDistance)) continue;
-
-            // Постройка за игроком или слишком далеко — не считается преградой.
             if (hitDistance < -0.1f || hitDistance > distanceToPlayer + 0.1f) continue;
 
             if (hitDistance < bestDistance)
@@ -453,20 +613,22 @@ public class ZombieAI : MonoBehaviour
         return best;
     }
 
-    private BuildingHealth FindNearestBuilding()
+    private BuildingHealth FindNearestBarricade(float maxDistance)
     {
-        BuildingHealth[] buildings = FindObjectsByType<BuildingHealth>(FindObjectsSortMode.None);
         BuildingHealth closest = null;
-        float closestDistance = Mathf.Infinity;
+        float closestSqr = maxDistance * maxDistance;
 
-        foreach (BuildingHealth building in buildings)
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
         {
+            BuildingHealth building = buildings[i];
             if (building == null || building.IsDestroyed) continue;
+            if (building.Kind != BuildManager.BuildingType.StoneBarricade) continue;
 
-            float distance = Vector3.Distance(transform.position, building.transform.position);
-            if (distance < closestDistance)
+            float sqr = FlatSqrDistance(building.transform.position);
+            if (sqr <= closestSqr)
             {
-                closestDistance = distance;
+                closestSqr = sqr;
                 closest = building;
             }
         }
@@ -474,13 +636,43 @@ public class ZombieAI : MonoBehaviour
         return closest;
     }
 
+    private BuildingHealth FindNearestBuilding()
+    {
+        BuildingHealth closest = null;
+        float closestSqr = Mathf.Infinity;
+
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed) continue;
+
+            float sqr = FlatSqrDistance(building.transform.position);
+            if (sqr < closestSqr)
+            {
+                closestSqr = sqr;
+                closest = building;
+            }
+        }
+
+        return closest;
+    }
+
+    private float FlatSqrDistance(Vector3 position)
+    {
+        Vector3 delta = position - transform.position;
+        delta.y = 0f;
+        return delta.sqrMagnitude;
+    }
+
     private void SetBuildingTarget(BuildingHealth building)
     {
-        if (building == null) return;
+        if (building == null || building.IsDestroyed) return;
 
+        targetBuilding = building;
         currentTarget = building.transform;
         targetCollider = building.GetComponent<Collider>();
-        // К постройке подходим вплотную, иначе удар не достаёт до стены
+        if (targetCollider == null) targetCollider = building.GetComponentInChildren<Collider>();
         SetStoppingDistance(0.6f);
     }
 
@@ -488,11 +680,24 @@ public class ZombieAI : MonoBehaviour
     {
         if (player == null) return;
 
+        targetBuilding = null;
         currentTarget = player.transform;
         targetCollider = player.GetComponent<Collider>();
 
-        // Плевун не подходит вплотную, а держит удобную дистанцию для плевка.
         SetStoppingDistance(preferredDistance > 0.1f ? preferredDistance : 1.1f);
+    }
+
+    /// <summary>Плевун может временно выбрать целью постройку для обстрела.</summary>
+    public void SetRangedOverrideTarget(BuildingHealth building)
+    {
+        if (building == null || building.IsDestroyed) return;
+        externalOverride = true;
+        SetBuildingTarget(building);
+    }
+
+    public void ClearRangedOverrideTarget()
+    {
+        externalOverride = false;
     }
 
     /// <summary>
@@ -553,7 +758,6 @@ public class ZombieAI : MonoBehaviour
         transform.rotation = Quaternion.RotateTowards(transform.rotation, desired, 360f * Time.deltaTime);
     }
 
-    /// <summary>Держим дистанцию остановки так, чтобы зомби мог дотянуться до цели.</summary>
     private void SetStoppingDistance(float value)
     {
         if (agent == null) return;
@@ -577,17 +781,58 @@ public class ZombieAI : MonoBehaviour
         SetAnimationSpeed(0f);
     }
 
+    // ==========================================================
+    // Скорость и замедление
+    // ==========================================================
+
+    /// <summary>Вызывается после Configure: запоминает новую базовую скорость.</summary>
+    public void NotifyBaseSpeedChanged()
+    {
+        if (agent == null) agent = GetComponent<NavMeshAgent>();
+        if (agent != null) baseAgentSpeed = agent.speed;
+        ApplySlowSpeed();
+    }
+
+    /// <summary>Замедление от шипов изменилось.</summary>
+    public void OnSlowChanged()
+    {
+        ApplySlowSpeed();
+    }
+
+    private void ApplySlowSpeed()
+    {
+        if (agent == null) return;
+        if (baseAgentSpeed <= 0f)
+        {
+            baseAgentSpeed = agent.speed;
+            if (baseAgentSpeed <= 0f) return;
+        }
+
+        float slow = health != null ? health.SlowPercent : 0f;
+        float target = baseAgentSpeed * (1f - Mathf.Clamp(slow, 0f, 0.9f));
+        if (Mathf.Abs(agent.speed - target) > 0.001f)
+        {
+            agent.speed = target;
+        }
+    }
+
     public void DisableAI()
     {
         isDead = true;
         CancelPendingAttack();
         targetCollider = null;
         currentTarget = null;
+        targetBuilding = null;
+        externalOverride = false;
 
         if (agent != null)
         {
-            if (agent.isOnNavMesh) agent.ResetPath();
-            Destroy(agent);
+            if (agent.enabled && agent.isOnNavMesh)
+            {
+                agent.ResetPath();
+                agent.isStopped = true;
+            }
+            agent.enabled = false;
         }
 
         this.enabled = false;

@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Строительство в любом месте карты: выбор постройки цифрами 1–7,
+/// Строительство в любом месте карты: выбор постройки цифрами 1–6,
 /// призрак-превью следует за курсором, ЛКМ — поставить, ПКМ/Esc — отмена, Q/E — поворот.
-/// Ресурсы списываются только в момент успешной установки.
+/// Ресурсы списываются только в момент успешной установки. Меню строительства
+/// не ставит игру на паузу.
 /// </summary>
 public class BuildManager : MonoBehaviour
 {
@@ -14,52 +17,26 @@ public class BuildManager : MonoBehaviour
 
     public enum BuildingType
     {
-        Farm = 0,
-        Sawmill = 1,
-        Quarry = 2,
-        WoodBarricade = 3,
-        ReinforcedBarricade = 4,
-        StoneBarricade = 5,
-        CrossbowTurret = 6
+        WoodenTower = 0,
+        StoneBarricade = 1,
+        Ballista = 2,
+        SpikeTrap = 3,
+        Sawmill = 4,
+        Quarry = 5
     }
 
-    public const int BuildingTypeCount = 7;
+    public const int BuildingTypeCount = 6;
 
     [Header("Префабы построек")]
-    [SerializeField] private GameObject farmPrefab;
+    [SerializeField] private GameObject woodenTowerPrefab;
+    [SerializeField] private GameObject stoneBarricadePrefab;
+    [SerializeField] private GameObject ballistaPrefab;
+    [SerializeField] private GameObject spikeTrapPrefab;
     [SerializeField] private GameObject sawmillPrefab;
     [SerializeField] private GameObject quarryPrefab;
-    [SerializeField] private GameObject woodBarricadePrefab;
-    [SerializeField] private GameObject reinforcedBarricadePrefab;
-    [SerializeField] private GameObject stoneBarricadePrefab;
-    [SerializeField] private GameObject crossbowTurretPrefab;
-
-    [Header("Стоимость: ферма")]
-    [SerializeField] private int farmGoldCost = 50;
-
-    [Header("Стоимость: лесопилка")]
-    [SerializeField] private int sawmillGoldCost = 100;
-    [SerializeField] private int sawmillFoodCost = 30;
-
-    [Header("Стоимость: каменоломня")]
-    [SerializeField] private int quarryGoldCost = 200;
-    [SerializeField] private int quarryFoodCost = 80;
-    [SerializeField] private int quarryWoodCost = 50;
-
-    [Header("Стоимость: баррикады")]
-    [SerializeField] private int woodBarricadeWoodCost = 20;
-    [SerializeField] private int reinforcedBarricadeWoodCost = 40;
-    [SerializeField] private int reinforcedBarricadeStoneCost = 20;
-    [SerializeField] private int stoneBarricadeStoneCost = 60;
-    [SerializeField] private int stoneBarricadeWoodCost = 20;
-
-    [Header("Стоимость: арбалетная башня")]
-    [SerializeField] private int crossbowGoldCost = 150;
-    [SerializeField] private int crossbowWoodCost = 60;
-    [SerializeField] private int crossbowStoneCost = 40;
 
     [Header("Настройки строительства")]
-    [Tooltip("Клавиша входа/выхода из режима строительства")]
+    [Tooltip("Клавиша отмены/входа в режим строительства")]
     [SerializeField] private KeyCode buildKey = KeyCode.B;
     [Tooltip("Шаг поворота постройки по Q/E")]
     [SerializeField] private float rotationStep = 45f;
@@ -70,13 +47,17 @@ public class BuildManager : MonoBehaviour
     [Tooltip("Запас над крышей, чтобы постройку нельзя было поставить на другое здание")]
     [SerializeField] private float roofClearance = 0.75f;
 
-    private BuildingType currentType = BuildingType.Farm;
+    private BuildingType currentType = BuildingType.WoodenTower;
     private Transform playerTransform;
 
     private bool isPlacing;
     private GameObject ghost;
     private float ghostYaw;
     private bool ghostValid;
+    private bool ghostAreaFree;
+    private bool ghostZoneOk;
+    private bool ghostAffordable;
+    private string ghostReason = string.Empty;
     private Vector3 ghostPosition;
     private Bounds ghostBounds;
 
@@ -84,6 +65,7 @@ public class BuildManager : MonoBehaviour
     private Material ghostBadMaterial;
 
     private readonly List<PlacedBuilding> placedBuildings = new List<PlacedBuilding>();
+    private BuildingHealth selectedBuilding;
 
     private struct PlacedBuilding
     {
@@ -97,15 +79,26 @@ public class BuildManager : MonoBehaviour
     /// <summary>Успешно построено здание — для UI.</summary>
     public event Action<GameObject> BuildingPlaced;
 
+    /// <summary>Информационное сообщение (построено/отремонтировано/улучшено/склад).</summary>
+    public event Action<string> StatusMessage;
+
     /// <summary>Игрок выбрал другой тип постройки — для UI.</summary>
     public event Action<BuildingType> SelectionChanged;
 
     /// <summary>Режим расстановки включён/выключен — для UI.</summary>
     public event Action<bool> PlacementModeChanged;
 
+    /// <summary>Выбрана/снята выбранная постройка — для UI.</summary>
+    public event Action<BuildingHealth> BuildingSelectionChanged;
+
     public BuildingType CurrentType => currentType;
     public KeyCode BuildKey => buildKey;
     public bool IsPlacing => isPlacing;
+    public BuildingHealth SelectedBuilding => selectedBuilding;
+    public bool GhostValid => ghostValid;
+    public string GhostReason => ghostReason;
+
+    private static GameBalanceConfig Config => GameBalanceConfig.Load();
 
     private void Awake()
     {
@@ -118,7 +111,6 @@ public class BuildManager : MonoBehaviour
         GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
         if (playerObj != null) playerTransform = playerObj.transform;
 
-        // Запоминаем уже стоящие на сцене здания, чтобы не строить в них
         BuildingHealth[] existing = FindObjectsByType<BuildingHealth>(FindObjectsSortMode.None);
         foreach (BuildingHealth building in existing)
         {
@@ -130,11 +122,25 @@ public class BuildManager : MonoBehaviour
             });
         }
 
-        if (EconomyManager.Instance != null)
+        BuildingHealth.AnyDestroyed += OnBuildingDestroyed;
+    }
+
+    private void OnDestroy()
+    {
+        BuildingHealth.AnyDestroyed -= OnBuildingDestroyed;
+        if (Instance == this) Instance = null;
+    }
+
+    private void OnBuildingDestroyed(BuildingHealth building)
+    {
+        if (building == null) return;
+
+        placedBuildings.RemoveAll(record => record.Transform == null || record.Transform == building.transform);
+
+        if (selectedBuilding == building)
         {
-            // Стартовый набор, чтобы баррикады можно было строить с первых минут
-            if (EconomyManager.Instance.Wood < 60) EconomyManager.Instance.Wood = 60;
-            if (EconomyManager.Instance.Stone < 30) EconomyManager.Instance.Stone = 30;
+            selectedBuilding = null;
+            BuildingSelectionChanged?.Invoke(null);
         }
     }
 
@@ -142,9 +148,22 @@ public class BuildManager : MonoBehaviour
     {
         if (GameTime.IsPaused) return;
 
+        if (BuildRadialMenu.IsOpen || BuildRadialMenu.ClosedThisFrame) return;
+
         HandleHotkeys();
 
-        if (!isPlacing) return;
+        if (!isPlacing)
+        {
+            HandleSelectionClick();
+            if (MobileBuild.IsMobile) MobileInput.ClearPlaceTap();
+            return;
+        }
+
+        if (MobileBuild.IsMobile)
+        {
+            HandleMobilePlacement();
+            return;
+        }
 
         if (Input.GetKeyDown(KeyCode.Q)) RotateGhost(-rotationStep);
         else if (Input.GetKeyDown(KeyCode.E)) RotateGhost(rotationStep);
@@ -157,31 +176,86 @@ public class BuildManager : MonoBehaviour
 
         UpdateGhost();
 
-        if (Input.GetMouseButtonDown(0))
+        if (Input.GetMouseButtonDown(0) && !IsPointerOverUI())
         {
             TryPlaceAtGhost();
         }
     }
 
-    private void HandleHotkeys()
+    private static bool IsPointerOverUI()
     {
-        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) SelectOrToggle(BuildingType.Farm);
-        else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) SelectOrToggle(BuildingType.Sawmill);
-        else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) SelectOrToggle(BuildingType.Quarry);
-        else if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) SelectOrToggle(BuildingType.WoodBarricade);
-        else if (Input.GetKeyDown(KeyCode.Alpha5) || Input.GetKeyDown(KeyCode.Keypad5)) SelectOrToggle(BuildingType.ReinforcedBarricade);
-        else if (Input.GetKeyDown(KeyCode.Alpha6) || Input.GetKeyDown(KeyCode.Keypad6)) SelectOrToggle(BuildingType.StoneBarricade);
-        else if (Input.GetKeyDown(KeyCode.Alpha7) || Input.GetKeyDown(KeyCode.Keypad7)) SelectOrToggle(BuildingType.CrossbowTurret);
-        else if (Input.GetKeyDown(buildKey))
+        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
+    /// <summary>Установка постройки касанием: короткий тап по земле.</summary>
+    private void HandleMobilePlacement()
+    {
+        if (MobileInput.ConsumePlaceTap(out Vector2 screenPosition))
         {
-            if (isPlacing) CancelPlacement();
-            else BeginPlacement(currentType);
+            if (IsPointerOverUI()) return;
+            UpdateGhost(screenPosition);
+            TryPlaceAtGhost();
+            return;
+        }
+
+        if (MobileInput.HasPointer)
+        {
+            UpdateGhost(MobileInput.PointerPosition);
         }
     }
 
-    private void SelectOrToggle(BuildingType type)
+    private void HandleSelectionClick()
     {
-        // Повторное нажатие той же цифры выключает режим строительства
+        if (Input.GetMouseButtonDown(1) && !IsPointerOverUI())
+        {
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+                if (Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, BuildRayMask(), QueryTriggerInteraction.Ignore))
+                {
+                    BuildingHealth building = hit.collider.GetComponentInParent<BuildingHealth>();
+                    if (building != null && !building.IsDestroyed)
+                    {
+                        SelectBuilding(building);
+                    }
+                }
+            }
+        }
+    }
+
+    private void HandleHotkeys()
+    {
+        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) SelectOrToggle(BuildingType.WoodenTower);
+        else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) SelectOrToggle(BuildingType.StoneBarricade);
+        else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) SelectOrToggle(BuildingType.Ballista);
+        else if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) SelectOrToggle(BuildingType.SpikeTrap);
+        else if (Input.GetKeyDown(KeyCode.Alpha5) || Input.GetKeyDown(KeyCode.Keypad5)) SelectOrToggle(BuildingType.Sawmill);
+        else if (Input.GetKeyDown(KeyCode.Alpha6) || Input.GetKeyDown(KeyCode.Keypad6)) SelectOrToggle(BuildingType.Quarry);
+        else if (Input.GetKeyDown(buildKey))
+        {
+            if (isPlacing) CancelPlacement();
+        }
+        else if (Input.GetKeyDown(KeyCode.T))
+        {
+            CycleSelection();
+        }
+        else if (Input.GetKeyDown(KeyCode.R))
+        {
+            TryRepairSelected();
+        }
+        else if (Input.GetKeyDown(KeyCode.U))
+        {
+            TryUpgradeSelected();
+        }
+        else if (Input.GetKeyDown(KeyCode.H))
+        {
+            TryUpgradeStorage();
+        }
+    }
+
+    public void SelectOrToggle(BuildingType type)
+    {
         if (isPlacing && currentType == type)
         {
             CancelPlacement();
@@ -195,6 +269,112 @@ public class BuildManager : MonoBehaviour
         }
 
         BeginPlacement(type);
+    }
+
+    // ==========================================================
+    // Выбор и обслуживание построек
+    // ==========================================================
+
+    public void SelectBuilding(BuildingHealth building)
+    {
+        if (selectedBuilding == building) return;
+
+        if (selectedBuilding != null) selectedBuilding.SetSelectedVisual(false);
+        selectedBuilding = building;
+        if (selectedBuilding != null) selectedBuilding.SetSelectedVisual(true);
+
+        BuildingSelectionChanged?.Invoke(selectedBuilding);
+    }
+
+    public void DeselectBuilding()
+    {
+        SelectBuilding(null);
+    }
+
+    public void CycleSelection()
+    {
+        var buildings = BuildingHealth.ActiveBuildings;
+        if (buildings.Count == 0)
+        {
+            SetStatus("Нет построек");
+            return;
+        }
+
+        int currentIndex = -1;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            if (buildings[i] == selectedBuilding)
+            {
+                currentIndex = i;
+                break;
+            }
+        }
+
+        int nextIndex = (currentIndex + 1) % buildings.Count;
+        SelectBuilding(buildings[nextIndex]);
+    }
+
+    public bool TryRepairSelected()
+    {
+        if (selectedBuilding == null)
+        {
+            Fail("Постройка не выбрана");
+            return false;
+        }
+
+        if (!selectedBuilding.NeedsRepair)
+        {
+            SetStatus("Постройка не повреждена");
+            return false;
+        }
+
+        if (selectedBuilding.TryRepair(out string failure))
+        {
+            SetStatus("Отремонтировано: " + selectedBuilding.DisplayName);
+            return true;
+        }
+
+        Fail(failure ?? "Не удалось отремонтировать");
+        return false;
+    }
+
+    public bool TryUpgradeSelected()
+    {
+        if (selectedBuilding == null)
+        {
+            Fail("Постройка не выбрана");
+            return false;
+        }
+
+        if (selectedBuilding.Level >= selectedBuilding.MaxLevel)
+        {
+            Fail("Максимальный уровень");
+            return false;
+        }
+
+        if (selectedBuilding.TryUpgrade(out string failure))
+        {
+            SetStatus("Улучшено: " + selectedBuilding.DisplayName + " (ур. " + selectedBuilding.Level + ")");
+            return true;
+        }
+
+        Fail(failure ?? "Не удалось улучшить");
+        return false;
+    }
+
+    public bool TryUpgradeStorage()
+    {
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy == null) return false;
+
+        if (economy.TryUpgradeStorage(out string failure))
+        {
+            SetStatus("Склад улучшен: ур. " + economy.StorageTier);
+            return true;
+        }
+
+        Fail(failure ?? "Не удалось улучшить склад");
+        return false;
     }
 
     // ==========================================================
@@ -231,12 +411,13 @@ public class BuildManager : MonoBehaviour
     {
         if (ghost != null) Destroy(ghost);
         ghost = null;
+        ghostValid = false;
+        ghostReason = string.Empty;
 
         bool wasPlacing = isPlacing;
         isPlacing = false;
 
         if (notify && wasPlacing) PlacementModeChanged?.Invoke(false);
-        else if (notify) PlacementModeChanged?.Invoke(false);
     }
 
     private void RotateGhost(float delta)
@@ -245,7 +426,20 @@ public class BuildManager : MonoBehaviour
         if (ghost != null) ghost.transform.rotation = Quaternion.Euler(0f, ghostYaw, 0f);
     }
 
+    /// <summary>Поворот призрака постройки кнопками на экране телефона.</summary>
+    public void RotatePlacement(int direction)
+    {
+        if (!isPlacing) return;
+
+        RotateGhost(direction >= 0 ? rotationStep : -rotationStep);
+    }
+
     private void UpdateGhost()
+    {
+        UpdateGhost(Input.mousePosition);
+    }
+
+    private void UpdateGhost(Vector2 screenPosition)
     {
         if (ghost == null) return;
 
@@ -254,17 +448,19 @@ public class BuildManager : MonoBehaviour
         {
             ghost.SetActive(false);
             ghostValid = false;
+            ghostReason = string.Empty;
             return;
         }
 
         int mask = BuildRayMask();
-        Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+        Ray ray = cam.ScreenPointToRay(screenPosition);
 
         if (!Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, mask, QueryTriggerInteraction.Ignore)
             || hit.normal.y < 0.55f)
         {
             ghost.SetActive(false);
             ghostValid = false;
+            ghostReason = MobileBuild.IsMobile ? "Нажми на землю" : "Наведите курсор на землю";
             return;
         }
 
@@ -275,7 +471,12 @@ public class BuildManager : MonoBehaviour
 
         ghostBounds = CalculateBounds(ghost);
 
-        ghostValid = IsPositionFree(ghostBounds, ghostPosition) && CanAfford(currentType);
+        ghostAreaFree = IsPositionFree(ghostBounds, ghostPosition);
+        ghostZoneOk = IsZoneValid(currentType, ghostPosition);
+        ghostAffordable = CanAfford(currentType);
+        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable;
+        ghostReason = GetPlacementFailureReason(ghostBounds, ghostPosition);
+
         ApplyGhostMaterial(ghostValid ? ghostOkMaterial : ghostBadMaterial);
     }
 
@@ -310,15 +511,11 @@ public class BuildManager : MonoBehaviour
             }
 
             Bounds existing = record.Bounds;
-
-            // Полные габариты здания плюс запас сверху: призрак, поставленный
-            // на крышу, должен считаться пересекающимся с этим зданием.
             existing.Expand(0.1f);
             Vector3 existingMax = existing.max;
             existingMax.y += Mathf.Max(0.1f, roofClearance);
             existing.max = existingMax;
 
-            // Немного уменьшаем призрак, чтобы баррикады можно было ставить вплотную
             Bounds check = bounds;
             check.size = new Vector3(
                 Mathf.Max(0.1f, check.size.x - 0.2f),
@@ -339,17 +536,48 @@ public class BuildManager : MonoBehaviour
         return true;
     }
 
+    public bool IsZoneValid(BuildingType type, Vector3 position)
+    {
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        if (entry.requiresForestZone) return BuildZone.ContainsKind(BuildZoneKind.Forest, position);
+        if (entry.requiresRockyZone) return BuildZone.ContainsKind(BuildZoneKind.Rocky, position);
+        return true;
+    }
+
+    private string GetZoneFailureMessage(BuildingType type)
+    {
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        if (entry.requiresForestZone) return "Лесопилку можно строить только в лесной зоне";
+        if (entry.requiresRockyZone) return "Каменоломню можно строить только в скальной зоне";
+        return null;
+    }
+
+    /// <summary>Причина, по которой нельзя поставить постройку в точке (null — можно).</summary>
+    public string GetPlacementFailureReason(Bounds bounds, Vector3 position)
+    {
+        if (!IsZoneValid(currentType, position)) return GetZoneFailureMessage(currentType);
+        if (!IsPositionFree(bounds, position)) return "Здесь уже что-то стоит";
+        if (!CanAfford(currentType)) return "Не хватает ресурсов: " + GetMissingResourcesText(currentType);
+        return null;
+    }
+
     private void TryPlaceAtGhost()
     {
         if (ghost == null || !ghost.activeSelf)
         {
-            Fail("Наведите курсор на землю");
+            Fail(MobileBuild.IsMobile ? "Нажми на землю" : "Наведите курсор на землю");
+            return;
+        }
+
+        if (!IsZoneValid(currentType, ghostPosition))
+        {
+            Fail(GetZoneFailureMessage(currentType));
             return;
         }
 
         if (!CanAfford(currentType))
         {
-            Fail("Не хватает ресурсов: " + GetCostText(currentType));
+            Fail("Не хватает ресурсов: " + GetMissingResourcesText(currentType));
             return;
         }
 
@@ -359,19 +587,39 @@ public class BuildManager : MonoBehaviour
             return;
         }
 
-        GameObject prefab = GetPrefab(currentType);
+        GameObject newBuilding = PlaceBuilding(currentType, ghostPosition, Quaternion.Euler(0f, ghostYaw, 0f));
+        if (newBuilding == null) return;
+
+        if (MobileBuild.IsMobile && MobileInput.HasPointer) UpdateGhost(MobileInput.PointerPosition);
+        else UpdateGhost();
+    }
+
+    private GameObject PlaceBuilding(BuildingType type, Vector3 position, Quaternion rotation)
+    {
+        GameObject prefab = GetPrefab(type);
         if (prefab == null)
         {
-            Fail("Префаб постройки не назначен: " + GetDisplayName(currentType));
-            return;
+            Fail("Префаб постройки не назначен: " + GetDisplayName(type));
+            return null;
         }
 
-        // Списываем ресурсы только когда всё проверено
-        if (!SpendResources(currentType)) return;
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy == null || !economy.Spend(entry.costGold, entry.costWood, entry.costStone))
+        {
+            Fail("Не хватает ресурсов: " + GetMissingResourcesText(type));
+            return null;
+        }
 
-        Quaternion rotation = Quaternion.Euler(0f, ghostYaw, 0f);
-        GameObject newBuilding = Instantiate(prefab, ghostPosition, rotation);
-        newBuilding.name = GetDisplayName(currentType);
+        GameObject newBuilding = Instantiate(prefab, position, rotation);
+        newBuilding.name = GetDisplayName(type);
+
+        BuildingHealth health = newBuilding.GetComponentInChildren<BuildingHealth>();
+        if (health != null)
+        {
+            health.ConfigureKind(type);
+            health.EnsureInitialized();
+        }
 
         placedBuildings.Add(new PlacedBuilding
         {
@@ -379,12 +627,11 @@ public class BuildManager : MonoBehaviour
             Bounds = CalculateBounds(newBuilding)
         });
 
-        Debug.Log($"[BuildManager] Построено: {GetDisplayName(currentType)} за {GetCostText(currentType)}");
+        Debug.Log($"[BuildManager] Построено: {GetDisplayName(type)} за {GetCostText(type)}");
         GameAudio.PlayBuild();
         BuildingPlaced?.Invoke(newBuilding);
-
-        // Остаёмся в режиме расстановки: удобно строить линию баррикад
-        UpdateGhost();
+        SetStatus("Построено: " + GetDisplayName(type));
+        return newBuilding;
     }
 
     // ==========================================================
@@ -396,78 +643,41 @@ public class BuildManager : MonoBehaviour
         EconomyManager e = EconomyManager.Instance;
         if (e == null) return false;
 
-        switch (type)
-        {
-            case BuildingType.Farm:
-                return e.Gold >= farmGoldCost;
-
-            case BuildingType.Sawmill:
-                return e.Gold >= sawmillGoldCost && e.Food >= sawmillFoodCost;
-
-            case BuildingType.Quarry:
-                return e.Gold >= quarryGoldCost && e.Food >= quarryFoodCost && e.Wood >= quarryWoodCost;
-
-            case BuildingType.WoodBarricade:
-                return e.Wood >= woodBarricadeWoodCost;
-
-            case BuildingType.ReinforcedBarricade:
-                return e.Wood >= reinforcedBarricadeWoodCost && e.Stone >= reinforcedBarricadeStoneCost;
-
-            case BuildingType.StoneBarricade:
-                return e.Stone >= stoneBarricadeStoneCost && e.Wood >= stoneBarricadeWoodCost;
-
-            case BuildingType.CrossbowTurret:
-                return e.Gold >= crossbowGoldCost && e.Wood >= crossbowWoodCost && e.Stone >= crossbowStoneCost;
-
-            default:
-                return false;
-        }
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        return e.CanAfford(entry.costGold, entry.costWood, entry.costStone);
     }
 
-    private bool SpendResources(BuildingType type)
+    public BuildingCost GetCost(BuildingType type)
+    {
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        return new BuildingCost { gold = entry.costGold, wood = entry.costWood, stone = entry.costStone };
+    }
+
+    public string GetCostText(BuildingType type)
+    {
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        List<string> parts = new List<string>(3);
+        if (entry.costGold > 0) parts.Add(entry.costGold + " зол.");
+        if (entry.costWood > 0) parts.Add(entry.costWood + " дер.");
+        if (entry.costStone > 0) parts.Add(entry.costStone + " кам.");
+        return string.Join(" + ", parts);
+    }
+
+    /// <summary>Чего не хватает для постройки (пустая строка — хватает всего).</summary>
+    public string GetMissingResourcesText(BuildingType type)
     {
         EconomyManager e = EconomyManager.Instance;
-        if (e == null || !CanAfford(type)) return false;
+        if (e == null) return string.Empty;
 
-        switch (type)
-        {
-            case BuildingType.Farm:
-                e.Gold -= farmGoldCost;
-                break;
-
-            case BuildingType.Sawmill:
-                e.Gold -= sawmillGoldCost;
-                e.Food -= sawmillFoodCost;
-                break;
-
-            case BuildingType.Quarry:
-                e.Gold -= quarryGoldCost;
-                e.Food -= quarryFoodCost;
-                e.Wood -= quarryWoodCost;
-                break;
-
-            case BuildingType.WoodBarricade:
-                e.Wood -= woodBarricadeWoodCost;
-                break;
-
-            case BuildingType.ReinforcedBarricade:
-                e.Wood -= reinforcedBarricadeWoodCost;
-                e.Stone -= reinforcedBarricadeStoneCost;
-                break;
-
-            case BuildingType.StoneBarricade:
-                e.Stone -= stoneBarricadeStoneCost;
-                e.Wood -= stoneBarricadeWoodCost;
-                break;
-
-            case BuildingType.CrossbowTurret:
-                e.Gold -= crossbowGoldCost;
-                e.Wood -= crossbowWoodCost;
-                e.Stone -= crossbowStoneCost;
-                break;
-        }
-
-        return true;
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        List<string> parts = new List<string>(3);
+        int missingGold = Mathf.Max(0, entry.costGold - e.Gold);
+        int missingWood = Mathf.Max(0, entry.costWood - e.Wood);
+        int missingStone = Mathf.Max(0, entry.costStone - e.Stone);
+        if (missingGold > 0) parts.Add(missingGold + " зол.");
+        if (missingWood > 0) parts.Add(missingWood + " дер.");
+        if (missingStone > 0) parts.Add(missingStone + " кам.");
+        return string.Join(" + ", parts);
     }
 
     // ==========================================================
@@ -481,6 +691,12 @@ public class BuildManager : MonoBehaviour
 
         foreach (Collider c in instance.GetComponentsInChildren<Collider>(true)) c.enabled = false;
         foreach (MonoBehaviour mb in instance.GetComponentsInChildren<MonoBehaviour>(true)) mb.enabled = false;
+
+        foreach (NavMeshObstacle obstacle in instance.GetComponentsInChildren<NavMeshObstacle>(true))
+        {
+            obstacle.enabled = false;
+            Destroy(obstacle);
+        }
 
         foreach (Rigidbody body in instance.GetComponentsInChildren<Rigidbody>(true))
         {
@@ -512,6 +728,7 @@ public class BuildManager : MonoBehaviour
     {
         Shader shader = Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+        if (shader == null) shader = Shader.Find("Sprites/Default");
         if (shader == null) shader = Shader.Find("Unlit/Color");
 
         Material material = new Material(shader);
@@ -564,75 +781,37 @@ public class BuildManager : MonoBehaviour
     {
         switch (type)
         {
-            case BuildingType.Farm: return farmPrefab;
+            case BuildingType.WoodenTower: return woodenTowerPrefab;
+            case BuildingType.StoneBarricade: return stoneBarricadePrefab;
+            case BuildingType.Ballista: return ballistaPrefab;
+            case BuildingType.SpikeTrap: return spikeTrapPrefab;
             case BuildingType.Sawmill: return sawmillPrefab;
             case BuildingType.Quarry: return quarryPrefab;
-            case BuildingType.WoodBarricade: return woodBarricadePrefab;
-            case BuildingType.ReinforcedBarricade: return reinforcedBarricadePrefab;
-            case BuildingType.StoneBarricade: return stoneBarricadePrefab;
-            case BuildingType.CrossbowTurret: return crossbowTurretPrefab;
             default: return null;
         }
     }
 
     public string GetDisplayName(BuildingType type)
     {
-        switch (type)
-        {
-            case BuildingType.Farm: return "Ферма";
-            case BuildingType.Sawmill: return "Лесопилка";
-            case BuildingType.Quarry: return "Каменоломня";
-            case BuildingType.WoodBarricade: return "Деревянная баррикада";
-            case BuildingType.ReinforcedBarricade: return "Укреплённая баррикада";
-            case BuildingType.StoneBarricade: return "Каменная баррикада";
-            case BuildingType.CrossbowTurret: return "Арбалетная башня";
-            default: return "?";
-        }
+        return BuildingHealth.GetDisplayName(type);
     }
 
     public string GetResourceName(BuildingType type)
     {
         switch (type)
         {
-            case BuildingType.Farm: return "еда";
             case BuildingType.Sawmill: return "дерево";
             case BuildingType.Quarry: return "камень";
-            case BuildingType.WoodBarricade: return "дерево";
-            case BuildingType.ReinforcedBarricade: return "дерево";
-            case BuildingType.StoneBarricade: return "камень";
-            case BuildingType.CrossbowTurret: return "защита";
             default: return "";
         }
     }
 
-    public string GetCostText(BuildingType type)
+    public string GetZoneRequirementText(BuildingType type)
     {
-        switch (type)
-        {
-            case BuildingType.Farm:
-                return farmGoldCost + " зол.";
-
-            case BuildingType.Sawmill:
-                return sawmillGoldCost + " зол. + " + sawmillFoodCost + " еды";
-
-            case BuildingType.Quarry:
-                return quarryGoldCost + " зол. + " + quarryFoodCost + " еды + " + quarryWoodCost + " дер.";
-
-            case BuildingType.WoodBarricade:
-                return woodBarricadeWoodCost + " дер.";
-
-            case BuildingType.ReinforcedBarricade:
-                return reinforcedBarricadeWoodCost + " дер. + " + reinforcedBarricadeStoneCost + " кам.";
-
-            case BuildingType.StoneBarricade:
-                return stoneBarricadeStoneCost + " кам. + " + stoneBarricadeWoodCost + " дер.";
-
-            case BuildingType.CrossbowTurret:
-                return crossbowGoldCost + " зол. + " + crossbowWoodCost + " дер. + " + crossbowStoneCost + " кам.";
-
-            default:
-                return "";
-        }
+        GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
+        if (entry.requiresForestZone) return "Только в лесной зоне";
+        if (entry.requiresRockyZone) return "Только в скальной зоне";
+        return string.Empty;
     }
 
     public string GetHotkeyText(BuildingType type)
@@ -644,20 +823,24 @@ public class BuildManager : MonoBehaviour
     // Служебное
     // ==========================================================
 
-    private void Fail(string message)
+    private void SetStatus(string message)
     {
-        Debug.Log("[BuildManager] " + message);
-        BuildFailed?.Invoke(message);
+        StatusMessage?.Invoke(message);
     }
 
-    private static Bounds CalculateBounds(GameObject go)
+    private void Fail(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return;
+        Debug.Log("[BuildManager] " + message);
+        BuildFailed?.Invoke(message);
+        StatusMessage?.Invoke(message);
+    }
+
+    public static Bounds CalculateBounds(GameObject go)
     {
         bool hasBounds = false;
         Bounds result = new Bounds(go.transform.position, Vector3.one);
 
-        // Учитываем и рендеры, и коллайдеры: у части зданий невидимые
-        // коллайдеры выше/шире моделей, и по одним рендерам их можно было
-        // поставить друг на друга.
         foreach (Renderer renderer in go.GetComponentsInChildren<Renderer>(true))
         {
             if (renderer == null) continue;
@@ -698,6 +881,11 @@ public class BuildManager : MonoBehaviour
 #if UNITY_EDITOR
     public int PlacedBuildingCountForTests => placedBuildings.Count;
 
+    /// <summary>Текущий призрак постройки — для Play Mode автотестов.</summary>
+    public GameObject GhostForTests => ghost;
+
+    public BuildingHealth SelectedBuildingForTests => selectedBuilding;
+
     public Bounds CalculateBoundsForTests(GameObject go)
     {
         return CalculateBounds(go);
@@ -724,18 +912,99 @@ public class BuildManager : MonoBehaviour
         if (building == null) return;
         placedBuildings.RemoveAll(record => record.Transform == building.transform);
     }
+
+    public GameObject PlaceAtForTests(BuildingType type, Vector3 position, float yaw = 0f)
+    {
+        return PlaceBuilding(type, position, Quaternion.Euler(0f, yaw, 0f));
+    }
+
+    /// <summary>
+    /// Проверка призрака в заданной точке (как при наведении курсора) — для Play Mode автотестов.
+    /// </summary>
+    public bool EvaluateGhostAtForTests(Vector3 position, out string reason)
+    {
+        if (ghost == null)
+        {
+            ghostValid = false;
+            ghostReason = "Призрак не создан";
+            reason = ghostReason;
+            return false;
+        }
+
+        ghost.SetActive(true);
+        ghostPosition = position + Vector3.up * 0.02f;
+        ghost.transform.position = ghostPosition;
+        ghost.transform.rotation = Quaternion.Euler(0f, ghostYaw, 0f);
+
+        ghostBounds = CalculateBounds(ghost);
+        ghostAreaFree = IsPositionFree(ghostBounds, ghostPosition);
+        ghostZoneOk = IsZoneValid(currentType, ghostPosition);
+        ghostAffordable = CanAfford(currentType);
+        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable;
+        reason = GetPlacementFailureReason(ghostBounds, ghostPosition) ?? string.Empty;
+        ghostReason = reason;
+        EnsureGhostMaterials();
+        ApplyGhostMaterial(ghostValid ? ghostOkMaterial : ghostBadMaterial);
+        return ghostValid;
+    }
+
+    /// <summary>
+    /// Попытка поставить выбранную постройку в точке (с теми же проверками, что и в бою).
+    /// </summary>
+    public GameObject TryPlaceAtForTests(Vector3 position, out string failure)
+    {
+        failure = null;
+        if (ghost == null)
+        {
+            failure = "Призрак не создан";
+            return null;
+        }
+
+        ghostPosition = position + Vector3.up * 0.02f;
+        ghost.transform.position = ghostPosition;
+        ghost.transform.rotation = Quaternion.Euler(0f, ghostYaw, 0f);
+        ghostBounds = CalculateBounds(ghost);
+
+        if (!IsZoneValid(currentType, ghostPosition))
+        {
+            failure = GetZoneFailureMessage(currentType);
+            return null;
+        }
+
+        if (!CanAfford(currentType))
+        {
+            failure = "Не хватает ресурсов: " + GetMissingResourcesText(currentType);
+            return null;
+        }
+
+        if (!IsPositionFree(ghostBounds, ghostPosition))
+        {
+            failure = "Здесь уже что-то стоит";
+            return null;
+        }
+
+        GameObject placed = PlaceBuilding(currentType, ghostPosition, Quaternion.Euler(0f, ghostYaw, 0f));
+        if (placed == null) failure = "Не удалось построить";
+        return placed;
+    }
+
 #endif
 
     // Совместимость с внешними скриптами
     public GameObject GetBuildingToBuild() => GetPrefab(currentType);
-
-    public void SelectFarm() => BeginPlacement(BuildingType.Farm);
+    public void Select(BuildingType type) => BeginPlacement(type);
+    public void SelectWoodenTower() => BeginPlacement(BuildingType.WoodenTower);
+    public void SelectStoneBarricade() => BeginPlacement(BuildingType.StoneBarricade);
+    public void SelectBallista() => BeginPlacement(BuildingType.Ballista);
+    public void SelectSpikeTrap() => BeginPlacement(BuildingType.SpikeTrap);
     public void SelectSawmill() => BeginPlacement(BuildingType.Sawmill);
     public void SelectQuarry() => BeginPlacement(BuildingType.Quarry);
-    public void SelectWoodBarricade() => BeginPlacement(BuildingType.WoodBarricade);
-    public void SelectReinforcedBarricade() => BeginPlacement(BuildingType.ReinforcedBarricade);
-    public void SelectStoneBarricade() => BeginPlacement(BuildingType.StoneBarricade);
-    public void SelectCrossbowTurret() => BeginPlacement(BuildingType.CrossbowTurret);
+}
 
-    public void Select(BuildingType type) => BeginPlacement(type);
+/// <summary>Стоимость постройки в трёх ресурсах (для UI и тестов).</summary>
+public struct BuildingCost
+{
+    public int gold;
+    public int wood;
+    public int stone;
 }

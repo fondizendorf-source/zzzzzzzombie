@@ -2,11 +2,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using YandexGames;
 
 /// <summary>
-/// Меню паузы по Esc: продолжить, громкость, чувствительность камеры, рестарт
-/// и выход из игры. Пока открыто, игра полностью стоит, курсор свободен,
-/// ввод игрока заблокирован.
+/// Меню паузы по Esc: продолжить, громкость, чувствительность камеры, рестарт,
+/// лидерборд и выход из игры. Пока открыто, игра полностью стоит, курсор свободен,
+/// ввод игрока заблокирован. В WebGL кнопка выхода скрыта по рекомендации Яндекса.
 /// </summary>
 [DefaultExecutionOrder(-200)]
 public class PauseMenuUI : MonoBehaviour
@@ -34,11 +35,31 @@ public class PauseMenuUI : MonoBehaviour
     private Text volumeValue;
     private Text sensitivityValue;
     private Text recordText;
+    private Text hintText;
+    private Button rewardedButton;
+    private Button quitButton;
+    private bool rewardedBusy;
+    private bool restartBusy;
 
     private static readonly Color OverlayColor = new Color(0.02f, 0.025f, 0.04f, 0.8f);
     private static readonly Color PanelColor = new Color(0.07f, 0.08f, 0.11f, 0.97f);
 
     public static bool IsOpen => instance != null && instance.isOpen;
+
+    /// <summary>Открывает паузу по экранной кнопке (мобильная сборка).</summary>
+    public static void Show()
+    {
+        if (instance == null || instance.isOpen) return;
+        if (YandexAds.IsShowing || instance.restartBusy) return;
+        if (UpgradeUI.IsOpen || LeaderboardUI.IsOpen) return;
+
+        PlayerHealth player = Object.FindFirstObjectByType<PlayerHealth>();
+        if (player != null && player.IsDead) return;
+        if (BuildManager.Instance != null && BuildManager.Instance.IsPlacing) return;
+        if (BuildRadialMenu.IsOpen) return;
+
+        instance.Open();
+    }
 
 #if UNITY_EDITOR
     /// <summary>Только для автоматических Play Mode проверок.</summary>
@@ -64,14 +85,30 @@ public class PauseMenuUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        YandexAds.SetMenuBanner(false);
         if (isOpen) GameTime.Resume(this);
         if (instance == this) instance = null;
     }
 
     private void Update()
     {
-        // Быстрый выход из меню паузы с клавиатуры.
-        if (isOpen && Input.GetKeyDown(KeyCode.F10))
+        if (YandexAds.IsShowing || restartBusy) return;
+
+        // Круговое меню построек само держит паузу и закрывается по Esc.
+        // Не даём тому же нажатию открыть меню паузы поверх него.
+        if (!isOpen && (GameTime.IsPaused ||
+                        BuildRadialMenu.IsOpen ||
+                        BuildRadialMenu.ClosedThisFrame)) return;
+
+        // Лидерборд — отдельное модальное окно поверх паузы.
+        if (LeaderboardUI.IsOpen)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) LeaderboardUI.Hide();
+            return;
+        }
+
+        // Быстрый выход из меню паузы с клавиатуры (в вебе выхода нет).
+        if (isOpen && Input.GetKeyDown(KeyCode.F10) && !IsWebGL())
         {
             QuitGame();
             return;
@@ -90,6 +127,15 @@ public class PauseMenuUI : MonoBehaviour
         else Open();
     }
 
+    private static bool IsWebGL()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return true;
+#else
+        return Application.platform == RuntimePlatform.WebGLPlayer && !Application.isEditor;
+#endif
+    }
+
     private void Open()
     {
         if (root == null) Build();
@@ -98,6 +144,30 @@ public class PauseMenuUI : MonoBehaviour
         root.SetActive(true);
         isOpen = true;
         GameTime.Pause(this);
+        YandexAds.SetMenuBanner(true);
+        YandexSaveSystem.SaveNow("pause_open");
+
+        bool canReward = YandexAds.IsRewardedAvailable;
+        if (rewardedButton != null)
+        {
+            rewardedButton.gameObject.SetActive(canReward);
+            rewardedButton.interactable = true;
+            Text rewardLabel = rewardedButton.GetComponentInChildren<Text>(true);
+            if (rewardLabel != null) rewardLabel.text = Localization.T("РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ");
+        }
+        if (hintText != null)
+        {
+            if (MobileBuild.IsMobile)
+            {
+                hintText.text = Localization.T("Нажми «Продолжить», чтобы вернуться");
+            }
+            else
+            {
+                hintText.text = IsWebGL()
+                    ? Localization.T("Esc — продолжить игру")
+                    : Localization.T("Esc — продолжить игру   •   F10 — выйти");
+            }
+        }
 
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
@@ -111,6 +181,8 @@ public class PauseMenuUI : MonoBehaviour
         isOpen = false;
         if (root != null) root.SetActive(false);
         GameTime.Resume(this);
+        YandexAds.SetMenuBanner(false);
+        YandexSaveSystem.SaveNow("pause_close");
         GameAudio.PlayClick();
     }
 
@@ -135,9 +207,11 @@ public class PauseMenuUI : MonoBehaviour
 
         if (recordText != null)
         {
-            int best = PlayerPrefs.GetInt(UpgradeSystem.BestWaveKey, 0);
+            int best = WaveManager.Instance != null
+                ? WaveManager.Instance.BestWave
+                : YandexSaveSystem.BestWave;
             int wave = WaveManager.Instance != null ? WaveManager.Instance.CurrentWave : 0;
-            recordText.text = "Волна: " + wave + "   •   Рекорд: " + best;
+            recordText.text = Localization.T("Волна: " + wave + "   •   Рекорд: " + best);
         }
     }
 
@@ -169,10 +243,33 @@ public class PauseMenuUI : MonoBehaviour
 
     private void Restart()
     {
+        if (restartBusy) return;
+        restartBusy = true;
+
+        YandexSaveSystem.SaveNow("pause_restart", true);
+
+        bool started = YandexAds.TryShowInterstitial("pause_restart", shown =>
+        {
+            restartBusy = false;
+            YandexGamesManager.NotifyRestart(shown);
+            RestartNow();
+        });
+
+        if (!started)
+        {
+            restartBusy = false;
+            YandexGamesManager.NotifyRestart(false);
+            RestartNow();
+        }
+    }
+
+    private void RestartNow()
+    {
         Time.timeScale = 1f;
         GameTime.ClearPauses();
         UpgradeSystem.ResetRun();
         isOpen = false;
+        YandexAds.SetMenuBanner(false);
 
         Scene current = SceneManager.GetActiveScene();
         if (current.buildIndex >= 0) SceneManager.LoadScene(current.buildIndex);
@@ -195,7 +292,7 @@ public class PauseMenuUI : MonoBehaviour
         foreach (Button button in root.GetComponentsInChildren<Button>(true))
         {
             Text label = button.GetComponentInChildren<Text>(true);
-            if (label != null && label.text == "Выйти из игры") return true;
+            if (label != null && (label.text == "Выйти из игры" || label.text == Localization.T("Выйти из игры"))) return true;
         }
 
         return false;
@@ -204,6 +301,8 @@ public class PauseMenuUI : MonoBehaviour
 
     private void QuitGame()
     {
+        YandexSaveSystem.SaveNow("quit", true);
+        YandexAds.SetMenuBanner(false);
         Time.timeScale = 1f;
         GameTime.ClearPauses();
         isOpen = false;
@@ -250,13 +349,13 @@ public class PauseMenuUI : MonoBehaviour
         panel.anchorMin = new Vector2(0.5f, 0.5f);
         panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.sizeDelta = new Vector2(780f, 840f);
+        panel.sizeDelta = new Vector2(780f, 900f);
         panel.anchoredPosition = Vector2.zero;
         panel.gameObject.AddComponent<Image>().color = PanelColor;
 
         Text title = CreateText("Title", panel, 58, FontStyle.Bold, Color.white);
         SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(600f, 76f));
-        title.text = "ПАУЗА";
+        title.text = Localization.T("ПАУЗА");
 
         recordText = CreateText("Record", panel, 24, FontStyle.Normal, new Color(0.82f, 0.87f, 0.94f));
         SetRect(recordText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -104f), new Vector2(600f, 40f));
@@ -264,13 +363,22 @@ public class PauseMenuUI : MonoBehaviour
         volumeSlider = CreateSlider(panel, 100f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
         sensitivitySlider = CreateSlider(panel, -10f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
 
-        CreateButton(panel, "Продолжить", -130f, new Color(0.18f, 0.55f, 0.28f), Close);
-        CreateButton(panel, "Начать заново", -230f, new Color(0.55f, 0.25f, 0.2f), Restart);
-        CreateButton(panel, "Выйти из игры", -330f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
+        CreateButton(panel, "Продолжить", -115f, new Color(0.18f, 0.55f, 0.28f), Close);
+        CreateButton(panel, "Начать заново", -200f, new Color(0.55f, 0.25f, 0.2f), Restart);
 
-        Text hint = CreateText("Hint", panel, 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
-        SetRect(hint.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -395f), new Vector2(600f, 32f));
-        hint.text = "Esc — продолжить игру   •   F10 — выйти";
+        rewardedButton = CreateButton(panel, "РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ", new Vector2(115f, -285f),
+            new Vector2(220f, 64f), new Color(0.55f, 0.38f, 0.12f), OnRewardedClicked, 17);
+        CreateButton(panel, "Лидерборд", new Vector2(-115f, -285f),
+            new Vector2(220f, 64f), new Color(0.18f, 0.32f, 0.5f), LeaderboardUI.Show, 24);
+
+        quitButton = CreateButton(panel, "Выйти из игры", -370f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
+        if (quitButton != null && IsWebGL()) quitButton.gameObject.SetActive(false);
+
+        hintText = CreateText("Hint", panel, 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
+        SetRect(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -430f), new Vector2(700f, 32f));
+        hintText.text = MobileBuild.IsMobile
+            ? Localization.T("Нажми «Продолжить», чтобы вернуться")
+            : Localization.T("Esc — продолжить игру   •   F10 — выйти");
 
         root.SetActive(false);
     }
@@ -280,7 +388,7 @@ public class PauseMenuUI : MonoBehaviour
         Text labelText = CreateText("Label", parent, 24, FontStyle.Bold, new Color(0.9f, 0.93f, 0.98f));
         SetRect(labelText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-240f, y + 28f), new Vector2(400f, 34f));
         labelText.alignment = TextAnchor.MiddleLeft;
-        labelText.text = label;
+        labelText.text = Localization.T(label);
 
         valueText = CreateText("Value", parent, 24, FontStyle.Normal, new Color(1f, 0.85f, 0.45f));
         SetRect(valueText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(250f, y + 28f), new Vector2(120f, 34f));
@@ -325,14 +433,20 @@ public class PauseMenuUI : MonoBehaviour
         return slider;
     }
 
-    private void CreateButton(Transform parent, string label, float y, Color color, UnityEngine.Events.UnityAction onClick)
+    private Button CreateButton(Transform parent, string label, float y, Color color, UnityEngine.Events.UnityAction onClick)
+    {
+        return CreateButton(parent, label, new Vector2(0f, y), new Vector2(420f, 74f), color, onClick, 30);
+    }
+
+    private Button CreateButton(Transform parent, string label, Vector2 position, Vector2 size, Color color,
+        UnityEngine.Events.UnityAction onClick, int fontSize)
     {
         RectTransform rect = CreateRect(label, parent);
         rect.anchorMin = new Vector2(0.5f, 0.5f);
         rect.anchorMax = new Vector2(0.5f, 0.5f);
         rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.sizeDelta = new Vector2(420f, 74f);
-        rect.anchoredPosition = new Vector2(0f, y);
+        rect.sizeDelta = size;
+        rect.anchoredPosition = position;
 
         Image background = rect.gameObject.AddComponent<Image>();
         background.color = color;
@@ -341,10 +455,58 @@ public class PauseMenuUI : MonoBehaviour
         button.targetGraphic = background;
         button.onClick.AddListener(onClick);
 
-        Text text = CreateText("Label", rect, 30, FontStyle.Bold, Color.white);
+        Text text = CreateText("Label", rect, fontSize, FontStyle.Bold, Color.white);
         Stretch(text.rectTransform);
-        text.text = label;
+        text.text = Localization.T(label);
+        return button;
     }
+
+    private void OnRewardedClicked()
+    {
+        if (rewardedBusy) return;
+
+        rewardedBusy = true;
+        if (rewardedButton != null) rewardedButton.interactable = false;
+        Text label = rewardedButton != null ? rewardedButton.GetComponentInChildren<Text>() : null;
+        if (label != null) label.text = YandexLocalization.Get("restart_ad");
+
+        bool started = YandexAds.TryShowRewarded("pause_bonus", OnRewarded, OnRewardedFailed);
+        if (!started) OnRewardedFailed("unavailable");
+    }
+
+    private void OnRewarded()
+    {
+        rewardedBusy = false;
+        YandexGamesManager.NotifyRewardedResult("pause_bonus", true);
+
+        // Награда за рекламу — только бесплатный ремонт построек и лечение игрока.
+        UpgradeUI.ApplyFreeRepairAndHeal();
+        GameAudio.PlayUpgrade();
+        YandexSaveSystem.SaveNow("pause_rewarded", true);
+
+        Text label = rewardedButton != null ? rewardedButton.GetComponentInChildren<Text>(true) : null;
+        if (label != null) label.text = Localization.T("РЕМОНТ И ЛЕЧЕНИЕ ПОЛУЧЕНЫ");
+        if (recordText != null) SyncControls();
+    }
+
+    private void OnRewardedFailed(string error)
+    {
+        rewardedBusy = false;
+        YandexGamesManager.NotifyRewardedResult("pause_bonus", false);
+        if (rewardedButton != null) rewardedButton.interactable = true;
+
+        Text label = rewardedButton != null ? rewardedButton.GetComponentInChildren<Text>(true) : null;
+        if (label != null) label.text = Localization.T("РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ");
+
+        Debug.LogWarning("[PauseMenu] Rewarded bonus failed: " + error);
+    }
+
+#if UNITY_EDITOR
+    public void ApplyRewardedForTests()
+    {
+        OnRewarded();
+    }
+#endif
 
     private static Text CreateText(string name, Transform parent, int size, FontStyle style, Color color)
     {
@@ -397,17 +559,6 @@ public class PauseMenuUI : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
 }

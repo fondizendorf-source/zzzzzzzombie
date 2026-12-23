@@ -1,8 +1,9 @@
 using UnityEngine;
 
 /// <summary>
-/// Плевун: держит дистанцию и стреляет кислотой. Ближний бой остаётся
-/// у базового ZombieAI, но плевун предпочитает не подходить вплотную.
+/// Плевун: держит дистанцию и стреляет кислотой. Помимо игрока выбирает
+/// видимые постройки в радиусе и обстреливает их. Ближний бой остаётся
+/// у базового ZombieAI, если цели нет в зоне поражения.
 /// </summary>
 [RequireComponent(typeof(ZombieAI))]
 public class ZombieSpitter : MonoBehaviour
@@ -19,6 +20,15 @@ public class ZombieSpitter : MonoBehaviour
     private EnemyHealth health;
     private Transform player;
     private float nextSpitTime;
+    private float nextTargetScanTime;
+
+    private BuildingHealth currentBuildingTarget;
+    private Transform currentRangedTarget;
+    private bool targetVisible;
+
+    public Transform CurrentRangedTarget => currentRangedTarget;
+    public BuildingHealth CurrentBuildingTarget => currentBuildingTarget;
+    public bool TargetsBuilding => currentBuildingTarget != null && !currentBuildingTarget.IsDestroyed;
 
     private void Start()
     {
@@ -33,6 +43,15 @@ public class ZombieSpitter : MonoBehaviour
         nextSpitTime = Time.time + Random.Range(0.4f, 1.2f);
     }
 
+    private void OnDisable()
+    {
+        if (ai != null)
+        {
+            ai.ClearRangedOverrideTarget();
+            ai.SetHoldPosition(false);
+        }
+    }
+
     private void Update()
     {
         if (GameTime.IsPaused) return;
@@ -44,33 +63,141 @@ public class ZombieSpitter : MonoBehaviour
             if (found != null) player = found.transform;
         }
 
-        if (player == null || ai == null || ai.IsDead || ai.IsStunned)
+        if (ai == null || ai.IsDead || ai.IsStunned)
+        {
+            if (ai != null) ai.SetHoldPosition(false);
+            return;
+        }
+
+        if (Time.time >= nextTargetScanTime)
+        {
+            nextTargetScanTime = Time.time + 0.25f;
+            ScanTargets();
+        }
+
+        if (currentRangedTarget == null || !targetVisible)
         {
             if (ai != null) ai.SetHoldPosition(false);
             return;
         }
 
         Vector3 origin = transform.position + Vector3.up * 1.35f;
-        Vector3 target = player.position + Vector3.up * 1.0f;
-        Vector3 toTarget = target - origin;
+        Vector3 targetPoint = GetTargetPoint();
+        Vector3 toTarget = targetPoint - origin;
         float distance = toTarget.magnitude;
 
-        bool inRange = distance <= range && distance >= minRange;
-        bool canSee = inRange && HasLineOfSight(origin, target);
+        bool inRange = distance <= range && distance >= GetMinRangeForCurrentTarget();
+        bool canSee = inRange && HasLineOfSight(origin, targetPoint, currentBuildingTarget);
 
         ai.SetHoldPosition(canSee);
 
         if (!canSee) return;
 
-        FaceTarget(target);
+        FaceTarget(targetPoint);
 
         if (Time.time < nextSpitTime) return;
 
         nextSpitTime = Time.time + Mathf.Max(0.8f, cooldown);
-        Spit(origin, target);
+        Spit(origin, targetPoint);
     }
 
-    private bool HasLineOfSight(Vector3 origin, Vector3 target)
+    private void ScanTargets()
+    {
+        Vector3 origin = transform.position + Vector3.up * 1.35f;
+
+        Transform bestTarget = null;
+        BuildingHealth bestBuilding = null;
+        bool bestVisible = false;
+        float bestDistance = float.MaxValue;
+
+        // Игрок как цель.
+        if (player != null)
+        {
+            PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
+            if (playerHealth == null || !playerHealth.IsDead)
+            {
+                Vector3 playerPoint = player.position + Vector3.up * 1.0f;
+                float distance = Vector3.Distance(origin, playerPoint);
+                if (distance <= range && distance >= minRange &&
+                    HasLineOfSight(origin, playerPoint, null))
+                {
+                    bestDistance = distance;
+                    bestTarget = player;
+                    bestBuilding = null;
+                    bestVisible = true;
+                }
+            }
+        }
+
+        // Постройки в радиусе и с прямой видимостью.
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed) continue;
+
+            Vector3 aimPoint = GetAimPoint(building);
+            float distance = Vector3.Distance(origin, aimPoint);
+            if (distance > range || distance < 1.0f) continue;
+            if (distance >= bestDistance) continue;
+            if (!HasLineOfSight(origin, aimPoint, building)) continue;
+
+            bestDistance = distance;
+            bestBuilding = building;
+            bestTarget = building.transform;
+            bestVisible = true;
+        }
+
+        if (bestTarget != currentRangedTarget || bestBuilding != currentBuildingTarget)
+        {
+            currentRangedTarget = bestTarget;
+            currentBuildingTarget = bestBuilding;
+            targetVisible = bestVisible;
+
+            if (ai != null)
+            {
+                if (bestBuilding != null)
+                {
+                    ai.SetRangedOverrideTarget(bestBuilding);
+                }
+                else
+                {
+                    ai.ClearRangedOverrideTarget();
+                }
+            }
+        }
+        else
+        {
+            targetVisible = bestVisible;
+        }
+    }
+
+    private float GetMinRangeForCurrentTarget()
+    {
+        return currentBuildingTarget != null ? 0.5f : minRange;
+    }
+
+    private Vector3 GetTargetPoint()
+    {
+        if (currentBuildingTarget != null) return GetAimPoint(currentBuildingTarget);
+        if (player != null) return player.position + Vector3.up * 1.0f;
+        return transform.position + transform.forward;
+    }
+
+    private static Vector3 GetAimPoint(BuildingHealth building)
+    {
+        Collider collider = building.GetComponent<Collider>();
+        if (collider == null) collider = building.GetComponentInChildren<Collider>();
+        if (collider != null)
+        {
+            Bounds bounds = collider.bounds;
+            return new Vector3(bounds.center.x, bounds.center.y, bounds.center.z);
+        }
+
+        return building.transform.position + Vector3.up * 1.0f;
+    }
+
+    private bool HasLineOfSight(Vector3 origin, Vector3 target, BuildingHealth allowedBuilding)
     {
         Vector3 direction = target - origin;
         float distance = direction.magnitude;
@@ -83,9 +210,15 @@ public class ZombieSpitter : MonoBehaviour
             return true;
         }
 
-        // Свои и игрок не должны считаться преградой.
+        // Свои, игрок и сама цель-постройка не считаются преградой.
         if (hit.collider.GetComponentInParent<EnemyHealth>() != null) return true;
         if (hit.collider.GetComponentInParent<PlayerHealth>() != null) return true;
+
+        if (allowedBuilding != null)
+        {
+            BuildingHealth hitBuilding = hit.collider.GetComponentInParent<BuildingHealth>();
+            if (hitBuilding == allowedBuilding) return true;
+        }
 
         return false;
     }
@@ -104,46 +237,7 @@ public class ZombieSpitter : MonoBehaviour
     private void Spit(Vector3 origin, Vector3 target)
     {
         Vector3 direction = (target - origin).normalized;
-
-        GameObject projectileObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        projectileObject.name = "AcidProjectile";
-        projectileObject.transform.position = origin + direction * 0.55f;
-        projectileObject.transform.localScale = Vector3.one * 0.26f;
-
-        Collider collider = projectileObject.GetComponent<Collider>();
-        if (collider != null) Destroy(collider);
-
-        Renderer renderer = projectileObject.GetComponent<Renderer>();
-        if (renderer != null)
-        {
-            renderer.sharedMaterial = CreateAcidMaterial();
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        }
-
-        AcidProjectile projectile = projectileObject.AddComponent<AcidProjectile>();
-        projectile.Launch(direction, projectileSpeed, Mathf.Max(4f, damage), acidColor);
-
+        AcidProjectile.Spawn(origin, direction, projectileSpeed, Mathf.Max(4f, damage), acidColor);
         GameAudio.PlayZombieGrowl();
-    }
-
-    private Material CreateAcidMaterial()
-    {
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-
-        Material material = new Material(shader);
-        material.name = "AcidProjectileMaterial";
-        Color color = acidColor;
-
-        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-        else material.color = color;
-
-        if (material.HasProperty("_EmissionColor"))
-        {
-            material.EnableKeyword("_EMISSION");
-            material.SetColor("_EmissionColor", color * 1.6f);
-        }
-
-        return material;
     }
 }

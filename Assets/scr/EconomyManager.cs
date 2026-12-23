@@ -1,130 +1,312 @@
+using System;
 using UnityEngine;
+using YandexGames;
 
+/// <summary>
+/// Экономика забега. Ровно три ресурса: золото (только убийства),
+/// дерево (лесопилки в лесных зонах) и камень (каменоломни в скальных зонах).
+/// Все числа берутся из GameBalanceConfig.
+/// </summary>
 public class EconomyManager : MonoBehaviour
 {
-    public static EconomyManager Instance;
+    public static EconomyManager Instance { get; private set; }
 
-    [Header("Текущие ресурсы игрока")]
-    public int Gold = 50; // Даем немного на старте для покупки первой фермы
-    public int Food = 0;
-    public int Wood = 0;
-    public int Stone = 0;
+    public int Gold { get; private set; }
+    public int Wood { get; private set; }
+    public int Stone { get; private set; }
 
-    [Header("Цены базовых зданий")]
-    [SerializeField] private int farmGoldCost = 50;
-    
-    [SerializeField] private int lumbermillGoldCost = 100;
-    [SerializeField] private int lumbermillFoodCost = 30;
+    public int StorageTier { get; private set; }
+    public int WoodCap => Config.GetWoodCap(StorageTier);
+    public int StoneCap => Config.GetStoneCap(StorageTier);
+    public int MaxStorageTier => Config.maxStorageTier;
+    public bool StorageAtMaxTier => StorageTier >= Config.maxStorageTier;
 
-    [SerializeField] private int mineGoldCost = 200;
-    [SerializeField] private int mineFoodCost = 80;
-    [SerializeField] private int mineWoodCost = 50;
+    public float WoodPerSecond
+    {
+        get
+        {
+            float rate = 0f;
+            ResourceProducer[] producers = ResourceProducer.ActiveProducers;
+            for (int i = 0; i < producers.Length; i++)
+            {
+                ResourceProducer p = producers[i];
+                if (p != null && p.Resource == ResourceProducer.ResourceType.Wood) rate += p.ProductionPerSecond;
+            }
+            return rate;
+        }
+    }
 
-    [Header("Префабы зданий для спавна")]
-    [SerializeField] private GameObject farmPrefab;
-    [SerializeField] private GameObject lumbermillPrefab;
-    [SerializeField] private GameObject minePrefab;
+    public float StonePerSecond
+    {
+        get
+        {
+            float rate = 0f;
+            ResourceProducer[] producers = ResourceProducer.ActiveProducers;
+            for (int i = 0; i < producers.Length; i++)
+            {
+                ResourceProducer p = producers[i];
+                if (p != null && p.Resource == ResourceProducer.ResourceType.Stone) rate += p.ProductionPerSecond;
+            }
+            return rate;
+        }
+    }
+
+    public int CurrentKillCombo { get; private set; }
+    public float CurrentComboBonus => Mathf.Min(Config.killComboMaxStacks, Mathf.Max(0, CurrentKillCombo - 1)) *
+                                      Config.killComboBonusPerStack;
+    public int LastKillGold { get; private set; }
+    public float ComboTimeRemaining => Mathf.Max(0f, comboExpireTime - Time.time);
+
+    /// <summary>Любое изменение золота, дерева, камня или уровня склада.</summary>
+    public event Action Changed;
+
+    private static GameBalanceConfig Config => GameBalanceConfig.Load();
+
+    private float comboExpireTime;
 
     private void Awake()
     {
-        if (Instance == null) Instance = this;
-        else Destroy(gameObject);
-    }
-
-    // ==========================================
-    // СИСТЕМА ПОКУПКИ ЗДАНИЙ
-    // ==========================================
-
-    public void BuyFarm(Vector3 spawnPosition)
-    {
-        if (Gold >= farmGoldCost)
+        if (Instance != null && Instance != this)
         {
-            Gold -= farmGoldCost;
-            Instantiate(farmPrefab, spawnPosition, Quaternion.identity);
-            Debug.Log("[Экономика] Ферма успешно куплена!");
+            Destroy(gameObject);
+            return;
         }
-        else Debug.Log("[Экономика] Недостаточно золота для фермы!");
+
+        Instance = this;
+        LoadStorageTier();
+        ResetForNewRun(false);
     }
 
-    public void BuyLumbermill(Vector3 spawnPosition)
+    private void OnDestroy()
     {
-        if (Gold >= lumbermillGoldCost && Food >= lumbermillFoodCost)
-        {
-            Gold -= lumbermillGoldCost;
-            Food -= lumbermillFoodCost;
-            Instantiate(lumbermillPrefab, spawnPosition, Quaternion.identity);
-            Debug.Log("[Экономика] Лесопилка успешно куплена!");
-        }
-        else Debug.Log("[Экономика] Недостаточно ресурсов для лесопилки!");
+        if (Instance == this) Instance = null;
     }
 
-    public void BuyMine(Vector3 spawnPosition)
+    private void Update()
     {
-        if (Gold >= mineGoldCost && Food >= mineFoodCost && Wood >= mineWoodCost)
+        if (CurrentKillCombo > 0 && Time.time > comboExpireTime)
         {
-            Gold -= mineGoldCost;
-            Food -= mineFoodCost;
-            Wood -= mineWoodCost;
-            Instantiate(minePrefab, spawnPosition, Quaternion.identity);
-            Debug.Log("[Экономика] Каменоломня успешно куплена!");
-        }
-        else Debug.Log("[Экономика] Недостаточно ресурсов для каменоломни!");
-    }
-
-    // ==========================================
-    // МЕСТО ДЛЯ ПОКУПКИ ЗАЩИТНЫХ СООРУЖЕНИЙ
-    // ==========================================
-    
-    // [ЗАГОТОВКА] Цены для защитных сооружений (настройте под себя)
-    [Header("Цены защитных сооружений")]
-    [SerializeField] private int wallWoodCost = 40;
-    [SerializeField] private int wallStoneCost = 20;
-    [SerializeField] private int turretGoldCost = 150;
-    [SerializeField] private int turretWoodCost = 60;
-    [SerializeField] private int turretStoneCost = 40;
-
-    [Header("Префабы защиты")]
-    [SerializeField] private GameObject wallPrefab;
-    [SerializeField] private GameObject turretPrefab;
-
-    public void BuyDefenseWall(Vector3 spawnPosition)
-    {
-        // Пример покупки стены за Дерево и Камень
-        if (Wood >= wallWoodCost && Stone >= wallStoneCost)
-        {
-            Wood -= wallWoodCost;
-            Stone -= wallStoneCost;
-            Instantiate(wallPrefab, spawnPosition, Quaternion.identity);
-            Debug.Log("[Защита] Стена построена!");
-        }
-        else Debug.Log("[Защита] Не хватает дерева или камня для стены!");
-    }
-
-    public void BuyDefenseTurret(Vector3 spawnPosition)
-    {
-        // Пример покупки турели за Золото, Дерево и Камень
-        if (Gold >= turretGoldCost && Wood >= turretWoodCost && Stone >= turretStoneCost)
-        {
-            Gold -= turretGoldCost;
-            Wood -= turretWoodCost;
-            Stone -= turretStoneCost;
-            Instantiate(turretPrefab, spawnPosition, Quaternion.identity);
-            Debug.Log("[Защита] Оборонительная турель построена!");
-        }
-        else Debug.Log("[Защита] Не хватает ресурсов для турели!");
-    }
-
-    // ==========================================
-    // ДОБАВЛЕНИЕ РЕСУРСОВ
-    // ==========================================
-    public void AddResource(string type, int amount)
-    {
-        switch (type.ToLower())
-        {
-            case "gold": Gold += amount; break;
-            case "food": Food += amount; break;
-            case "wood": Wood += amount; break;
-            case "stone": Stone += amount; break;
+            CurrentKillCombo = 0;
         }
     }
+
+    /// <summary>Новый забег: стартовые ресурсы из конфига, уровень склада сохраняется.</summary>
+    public void ResetForNewRun(bool reloadTier = true)
+    {
+        if (reloadTier) LoadStorageTier();
+
+        Gold = Mathf.Max(0, Config.startingGold);
+        Wood = Mathf.Clamp(Config.startingWood, 0, WoodCap);
+        Stone = Mathf.Clamp(Config.startingStone, 0, StoneCap);
+        CurrentKillCombo = 0;
+        LastKillGold = 0;
+        comboExpireTime = 0f;
+        Changed?.Invoke();
+    }
+
+    // ==========================================================
+    // Склад
+    // ==========================================================
+
+    private void LoadStorageTier()
+    {
+        int saved = PlayerPrefs.GetInt(Config.storageTierPrefKey, 0);
+        StorageTier = Mathf.Clamp(saved, 0, Mathf.Max(0, Config.maxStorageTier));
+    }
+
+    private void SaveStorageTier()
+    {
+        PlayerPrefs.SetInt(Config.storageTierPrefKey, StorageTier);
+        PlayerPrefs.Save();
+    }
+
+    public int GetStorageUpgradeCost()
+    {
+        return Config.GetStorageUpgradeCost(StorageTier);
+    }
+
+    public bool CanUpgradeStorage()
+    {
+        return !StorageAtMaxTier && Gold >= GetStorageUpgradeCost();
+    }
+
+    /// <summary>Улучшает склад за золото. Возвращает false и причину, если нельзя.</summary>
+    public bool TryUpgradeStorage(out string failure)
+    {
+        failure = null;
+
+        if (StorageAtMaxTier)
+        {
+            failure = "Максимальный уровень склада";
+            return false;
+        }
+
+        int cost = GetStorageUpgradeCost();
+        if (Gold < cost)
+        {
+            failure = "Не хватает ресурсов: " + cost + " зол.";
+            return false;
+        }
+
+        Gold -= cost;
+        StorageTier++;
+        SaveStorageTier();
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool TryUpgradeStorage()
+    {
+        return TryUpgradeStorage(out _);
+    }
+
+    // ==========================================================
+    // Начисления и траты
+    // ==========================================================
+
+    public int GetCap(string resource)
+    {
+        switch ((resource ?? string.Empty).ToLowerInvariant())
+        {
+            case "wood": return WoodCap;
+            case "stone": return StoneCap;
+            default: return int.MaxValue;
+        }
+    }
+
+    public int GetAmount(string resource)
+    {
+        switch ((resource ?? string.Empty).ToLowerInvariant())
+        {
+            case "gold": return Gold;
+            case "wood": return Wood;
+            case "stone": return Stone;
+            default: return 0;
+        }
+    }
+
+    public bool IsAtCap(string resource)
+    {
+        switch ((resource ?? string.Empty).ToLowerInvariant())
+        {
+            case "wood": return Wood >= WoodCap;
+            case "stone": return Stone >= StoneCap;
+            default: return false;
+        }
+    }
+
+    public int GetSpace(string resource)
+    {
+        switch ((resource ?? string.Empty).ToLowerInvariant())
+        {
+            case "wood": return Mathf.Max(0, WoodCap - Wood);
+            case "stone": return Mathf.Max(0, StoneCap - Stone);
+            default: return int.MaxValue;
+        }
+    }
+
+    public bool CanAfford(int gold, int wood, int stone)
+    {
+        return Gold >= Mathf.Max(0, gold) &&
+               Wood >= Mathf.Max(0, wood) &&
+               Stone >= Mathf.Max(0, stone);
+    }
+
+    public bool Spend(int gold, int wood, int stone)
+    {
+        if (!CanAfford(gold, wood, stone)) return false;
+
+        Gold -= Mathf.Max(0, gold);
+        Wood -= Mathf.Max(0, wood);
+        Stone -= Mathf.Max(0, stone);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Добавляет ресурс с учётом лимита склада. Возвращает фактически добавленное.</summary>
+    public int AddResource(string type, int amount)
+    {
+        if (amount == 0) return 0;
+
+        switch ((type ?? string.Empty).ToLowerInvariant())
+        {
+            case "gold":
+            {
+                int before = Gold;
+                Gold = Mathf.Max(0, Gold + amount);
+                int added = Gold - before;
+                if (added > 0)
+                {
+                    YandexGamesManager.NotifyGoldEarned(added);
+                }
+                Changed?.Invoke();
+                return added;
+            }
+            case "wood":
+            {
+                int before = Wood;
+                Wood = Mathf.Clamp(Wood + amount, 0, WoodCap);
+                int added = Wood - before;
+                if (added != 0) Changed?.Invoke();
+                return added;
+            }
+            case "stone":
+            {
+                int before = Stone;
+                Stone = Mathf.Clamp(Stone + amount, 0, StoneCap);
+                int added = Stone - before;
+                if (added != 0) Changed?.Invoke();
+                return added;
+            }
+            default:
+                // Еды больше нет: любые старые вызовы с "food" игнорируются.
+                return 0;
+        }
+    }
+
+    /// <summary>Золото за убийство: обычный/элитный/мини-босс + серия убийств.</summary>
+    public int AwardKillGold(int baseGold, bool isBoss)
+    {
+        int amount = Mathf.Max(1, baseGold);
+        if (isBoss) amount *= Mathf.Max(1, Config.miniBossGoldMultiplier);
+
+        if (Time.time <= comboExpireTime && CurrentKillCombo > 0)
+        {
+            CurrentKillCombo = Mathf.Min(Config.killComboMaxStacks + 1, CurrentKillCombo + 1);
+        }
+        else
+        {
+            CurrentKillCombo = 1;
+        }
+
+        comboExpireTime = Time.time + Mathf.Max(0.1f, Config.killComboWindow);
+
+        float comboMultiplier = 1f + CurrentComboBonus;
+        float upgradeMultiplier = Mathf.Max(0.1f, UpgradeSystem.GoldMultiplier);
+        int finalGold = Mathf.Max(1, Mathf.RoundToInt(amount * comboMultiplier * upgradeMultiplier));
+
+        LastKillGold = finalGold;
+        Gold += finalGold;
+        YandexGamesManager.NotifyGoldEarned(finalGold);
+        Changed?.Invoke();
+        return finalGold;
+    }
+
+#if UNITY_EDITOR
+    public void SetResourcesForTests(int gold, int wood, int stone)
+    {
+        Gold = Mathf.Max(0, gold);
+        Wood = Mathf.Clamp(wood, 0, WoodCap);
+        Stone = Mathf.Clamp(stone, 0, StoneCap);
+        Changed?.Invoke();
+    }
+
+    public void SetStorageTierForTests(int tier, bool saveToPrefs)
+    {
+        StorageTier = Mathf.Clamp(tier, 0, Mathf.Max(0, Config.maxStorageTier));
+        if (saveToPrefs) SaveStorageTier();
+        else PlayerPrefs.SetInt(Config.storageTierPrefKey, StorageTier);
+        Changed?.Invoke();
+    }
+#endif
 }

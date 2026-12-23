@@ -18,7 +18,12 @@ public static class UpgradeSystem
     public static float GoldMultiplier { get; private set; } = 1f;
     public static float BuildingHealthMultiplier { get; private set; } = 1f;
     public static float TurretDamageMultiplier { get; private set; } = 1f;
+    public static float TurretFireRateMultiplier { get; private set; } = 1f;
     public static float RegenMultiplier { get; private set; } = 1f;
+    public static float RepairCostMultiplier { get; private set; } = 1f;
+    public static float BuildingDamageResistance { get; private set; } = 0f;
+    public static float PlayerDamageResistance { get; private set; } = 0f;
+    public static float ProductionMultiplier { get; private set; } = 1f;
     public static int MaxHealthBonus { get; private set; }
     public static int TotalUpgrades { get; private set; }
 
@@ -40,7 +45,12 @@ public static class UpgradeSystem
         GoldMultiplier = 1f;
         BuildingHealthMultiplier = 1f;
         TurretDamageMultiplier = 1f;
+        TurretFireRateMultiplier = 1f;
         RegenMultiplier = 1f;
+        RepairCostMultiplier = 1f;
+        BuildingDamageResistance = 0f;
+        PlayerDamageResistance = 0f;
+        ProductionMultiplier = 1f;
         MaxHealthBonus = 0;
         TotalUpgrades = 0;
 
@@ -119,9 +129,10 @@ public static class UpgradeSystem
         BuildingHealthMultiplier += amount;
         TotalUpgrades++;
 
-        BuildingHealth[] buildings = UnityEngine.Object.FindObjectsByType<BuildingHealth>(FindObjectsSortMode.None);
-        foreach (BuildingHealth building in buildings)
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
         {
+            BuildingHealth building = buildings[i];
             if (building != null && building.enabled) building.ApplyUpgradeHealth();
         }
 
@@ -135,9 +146,64 @@ public static class UpgradeSystem
         Changed?.Invoke();
     }
 
+    public static void AddTurretFireRate(float amount = 0.08f)
+    {
+        TurretFireRateMultiplier += amount;
+        TotalUpgrades++;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Снижает стоимость ремонта и мгновенно лечит часть недостающего HP всех построек.</summary>
+    public static void AddRepairEfficiency(float reduction = 0.2f, float instantRepairFraction = 0.25f)
+    {
+        RepairCostMultiplier = Mathf.Max(0.15f, RepairCostMultiplier - Mathf.Max(0f, reduction));
+        TotalUpgrades++;
+
+        if (instantRepairFraction > 0f)
+        {
+            var buildings = BuildingHealth.ActiveBuildings;
+            for (int i = 0; i < buildings.Count; i++)
+            {
+                BuildingHealth building = buildings[i];
+                if (building != null && !building.IsDestroyed)
+                    building.RepairMissingFraction(instantRepairFraction);
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    public static void AddBuildingResistance(float amount = 0.1f)
+    {
+        BuildingDamageResistance = Mathf.Clamp(BuildingDamageResistance + Mathf.Max(0f, amount), 0f, 0.8f);
+        TotalUpgrades++;
+        Changed?.Invoke();
+    }
+
+    public static void AddPlayerResistance(float amount = 0.08f)
+    {
+        PlayerDamageResistance = Mathf.Clamp(PlayerDamageResistance + Mathf.Max(0f, amount), 0f, 0.75f);
+        TotalUpgrades++;
+        Changed?.Invoke();
+    }
+
+    public static void AddProduction(float amount = 0.25f)
+    {
+        ProductionMultiplier += amount;
+        TotalUpgrades++;
+        Changed?.Invoke();
+    }
+
     private static void RefreshWeapon()
     {
         WeaponSystem weapons = UnityEngine.Object.FindFirstObjectByType<WeaponSystem>();
         if (weapons != null) weapons.RefreshCurrentWeapon();
     }
+
+#if UNITY_EDITOR
+    public static void SetTotalUpgradesForTests(int value)
+    {
+        TotalUpgrades = Mathf.Max(0, value);
+    }
+#endif
 }

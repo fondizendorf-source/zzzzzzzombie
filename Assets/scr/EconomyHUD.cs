@@ -1,10 +1,12 @@
-using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Интерфейс экономики: ресурсы сверху слева, палитра построек снизу,
-/// всплывающие сообщения об ошибках. Создаётся автоматически в любой сцене.
+/// Интерфейс экономики и строительства: золото, дерево и камень с лимитами
+/// склада и скоростью добычи, кнопка улучшения склада, кнопка меню построек
+/// (ПК), панель выбранной постройки (состояние, ремонт, улучшение, нехватка
+/// ресурсов), подсказки управления и всплывающие сообщения. Без подсказок о связках.
 /// </summary>
 public class EconomyHUD : MonoBehaviour
 {
@@ -22,36 +24,61 @@ public class EconomyHUD : MonoBehaviour
     private Font uiFont;
 
     private Text goldText;
-    private Text foodText;
     private Text woodText;
     private Text stoneText;
 
+    private Button storageButton;
+    private Text storageButtonLabel;
+
+    private Button buildButton;
+    private Text buildButtonLabel;
+
     private Text toastText;
     private float toastHideTime;
-    private float toastFadeStart;
 
     private Text hintText;
     private bool lastPlacing;
 
-    private readonly Dictionary<int, Text> paletteTitles = new Dictionary<int, Text>();
-    private readonly Dictionary<int, Text> paletteCosts = new Dictionary<int, Text>();
-    private readonly Dictionary<int, Image> paletteBackgrounds = new Dictionary<int, Image>();
-    private readonly Dictionary<int, Text> paletteKeys = new Dictionary<int, Text>();
-
     private BuildManager buildManager;
     private bool subscribed;
 
+    // Панель выбранной постройки
+    private GameObject selectedPanel;
+    private Text selectedNameText;
+    private Text selectedHpText;
+    private Button repairButton;
+    private Text repairButtonLabel;
+    private Button upgradeButton;
+    private Text upgradeButtonLabel;
+    private Text selectedMissingText;
+
     private int lastGold = int.MinValue;
-    private int lastFood = int.MinValue;
     private int lastWood = int.MinValue;
     private int lastStone = int.MinValue;
-    private int lastSelected = int.MinValue;
+    private int lastWoodCap = int.MinValue;
+    private int lastStoneCap = int.MinValue;
+    private int lastTier = int.MinValue;
+    private string lastWoodRate = string.Empty;
+    private string lastStoneRate = string.Empty;
+    private string lastStorageLabel = string.Empty;
+    private int lastLanguageVersion = -1;
 
-    private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.72f);
-    private static readonly Color SelectedColor = new Color(0.16f, 0.48f, 0.24f, 0.95f);
-    private static readonly Color NormalColor = new Color(0.10f, 0.11f, 0.14f, 0.85f);
-    private static readonly Color AffordableText = new Color(0.95f, 0.97f, 1f);
-    private static readonly Color UnaffordableText = new Color(0.85f, 0.42f, 0.42f);
+    // Кэш панели выбранной постройки, чтобы не собирать строки каждый кадр.
+    private BuildingHealth cachedSelected;
+    private int cachedLevel = int.MinValue;
+    private int cachedHp = int.MinValue;
+    private int cachedMaxHp = int.MinValue;
+    private int cachedRepairCost = int.MinValue;
+    private int cachedUpgradeCost = int.MinValue;
+    private int cachedGold = int.MinValue;
+    private bool cachedNeedsRepair;
+    private bool cachedAtMaxLevel;
+
+    private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.78f);
+    private static readonly Color SelectedPanelColor = new Color(0.05f, 0.06f, 0.08f, 0.84f);
+    private static readonly Color ButtonColor = new Color(0.16f, 0.22f, 0.32f, 0.95f);
+    private static readonly Color ButtonDisabled = new Color(0.12f, 0.13f, 0.16f, 0.9f);
+    private static readonly Color MissingColor = new Color(1f, 0.6f, 0.45f, 1f);
 
     private void Awake()
     {
@@ -70,129 +97,287 @@ public class EconomyHUD : MonoBehaviour
 
     private void Update()
     {
-        // После перезагрузки сцены BuildManager создаётся заново: переподписываемся.
-        if (buildManager == null)
-        {
-            buildManager = BuildManager.Instance;
-            if (buildManager == null) buildManager = Object.FindFirstObjectByType<BuildManager>();
-            if (buildManager == null) return;
+        ResolveBuildManager();
 
-            subscribed = false;
-            lastSelected = int.MinValue;
-            lastPlacing = false;
-        }
-
-        if (!subscribed)
+        // Язык из SDK приходит асинхронно: пересобираем подписи при смене.
+        if (lastLanguageVersion != Localization.Version)
         {
-            buildManager.BuildFailed += ShowToast;
-            buildManager.BuildingPlaced += OnBuildingPlaced;
-            subscribed = true;
+            lastLanguageVersion = Localization.Version;
+            InvalidateCache();
+            RefreshHint(true);
         }
 
         RefreshResources();
-        RefreshPalette();
-        RefreshHint();
+        RefreshStorageButton();
+        RefreshHint(false);
+        RefreshSelectedPanel();
         UpdateToast();
     }
 
-    private void RefreshHint()
+    private void ResolveBuildManager()
     {
-        if (hintText == null || buildManager == null) return;
+        BuildManager current = BuildManager.Instance;
+        if (current == null) current = Object.FindFirstObjectByType<BuildManager>();
+        if (current == buildManager) return;
 
-        bool placing = buildManager.IsPlacing;
-        if (placing == lastPlacing) return;
-        lastPlacing = placing;
+        if (buildManager != null && subscribed)
+        {
+            buildManager.StatusMessage -= ShowToast;
+            buildManager.BuildFailed -= ShowToast;
+        }
 
-        hintText.text = placing
-            ? "ЛКМ — поставить    •    Q / E — повернуть    •    ПКМ / Esc — отмена"
-            : "1–7 — выбрать постройку    •    B — режим строительства    •    Shift — бег";
+        buildManager = current;
+        subscribed = false;
+        lastPlacing = false;
+
+        if (buildManager != null)
+        {
+            buildManager.StatusMessage += ShowToast;
+            buildManager.BuildFailed += ShowToast;
+            subscribed = true;
+        }
     }
 
     private void OnDestroy()
     {
         if (buildManager != null && subscribed)
         {
+            buildManager.StatusMessage -= ShowToast;
             buildManager.BuildFailed -= ShowToast;
-            buildManager.BuildingPlaced -= OnBuildingPlaced;
         }
 
         if (instance == this) instance = null;
     }
 
+    private void InvalidateCache()
+    {
+        lastGold = lastWood = lastStone = int.MinValue;
+        lastWoodCap = lastStoneCap = lastTier = int.MinValue;
+        lastWoodRate = lastStoneRate = lastStorageLabel = string.Empty;
+        cachedSelected = null;
+        cachedLevel = cachedHp = cachedMaxHp = int.MinValue;
+        cachedRepairCost = cachedUpgradeCost = cachedGold = int.MinValue;
+        lastPlacing = buildManager != null && !buildManager.IsPlacing;
+    }
+
     // ---------- обновление данных ----------
+
+    private static string FormatRate(float rate)
+    {
+        return Mathf.Max(0f, rate).ToString("0.0", CultureInfo.InvariantCulture);
+    }
 
     private void RefreshResources()
     {
         EconomyManager economy = EconomyManager.Instance;
-        if (economy == null) return;
+        if (economy == null)
+        {
+            if (goldText != null && lastGold != -1)
+            {
+                lastGold = -1;
+                goldText.text = Localization.T("Золото: ") + "0";
+                woodText.text = Localization.T("Дерево: ") + "0/0";
+                stoneText.text = Localization.T("Камень: ") + "0/0";
+            }
+            return;
+        }
 
         if (economy.Gold != lastGold)
         {
             lastGold = economy.Gold;
-            goldText.text = "Золото: " + economy.Gold;
+            goldText.text = Localization.T("Золото: ") + economy.Gold;
         }
 
-        if (economy.Food != lastFood)
-        {
-            lastFood = economy.Food;
-            foodText.text = "Еда: " + economy.Food;
-        }
-
-        if (economy.Wood != lastWood)
+        string woodRate = FormatRate(economy.WoodPerSecond);
+        if (economy.Wood != lastWood || economy.WoodCap != lastWoodCap || woodRate != lastWoodRate)
         {
             lastWood = economy.Wood;
-            woodText.text = "Дерево: " + economy.Wood;
+            lastWoodCap = economy.WoodCap;
+            lastWoodRate = woodRate;
+            woodText.text = Localization.T("Дерево: " + economy.Wood + "/" + economy.WoodCap +
+                                          " (+" + woodRate + "/с)");
         }
 
-        if (economy.Stone != lastStone)
+        string stoneRate = FormatRate(economy.StonePerSecond);
+        if (economy.Stone != lastStone || economy.StoneCap != lastStoneCap || stoneRate != lastStoneRate)
         {
             lastStone = economy.Stone;
-            stoneText.text = "Камень: " + economy.Stone;
+            lastStoneCap = economy.StoneCap;
+            lastStoneRate = stoneRate;
+            stoneText.text = Localization.T("Камень: " + economy.Stone + "/" + economy.StoneCap +
+                                            " (+" + stoneRate + "/с)");
         }
     }
 
-    private void RefreshPalette()
+    private void RefreshStorageButton()
     {
-        if (buildManager == null) return;
+        if (storageButton == null) return;
 
-        bool selectionChanged = (int)buildManager.CurrentType != lastSelected;
-        lastSelected = (int)buildManager.CurrentType;
-
-        int count = BuildManager.BuildingTypeCount;
-
-        for (int i = 0; i < count; i++)
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy == null)
         {
-            BuildManager.BuildingType type = (BuildManager.BuildingType)i;
-            bool selected = buildManager.CurrentType == type;
-            bool affordable = buildManager.CanAfford(type);
+            if (storageButton.gameObject.activeSelf) storageButton.gameObject.SetActive(false);
+            return;
+        }
 
-            if (selectionChanged || selected)
-            {
-                paletteBackgrounds[i].color = selected ? SelectedColor : NormalColor;
-                paletteKeys[i].color = selected ? Color.white : new Color(1f, 1f, 1f, 0.55f);
-            }
+        if (!storageButton.gameObject.activeSelf) storageButton.gameObject.SetActive(true);
 
-            paletteTitles[i].text = buildManager.GetDisplayName(type);
-            paletteTitles[i].color = affordable ? AffordableText : UnaffordableText;
-            paletteCosts[i].text = buildManager.GetCostText(type);
-            paletteCosts[i].color = affordable ? AffordableText : UnaffordableText;
+        int tier = economy.StorageTier;
+        int gold = economy.Gold;
+        bool atMax = economy.StorageAtMaxTier;
+        int cost = economy.GetStorageUpgradeCost();
+
+        string label;
+        if (atMax)
+        {
+            label = Localization.T("Склад: макс. ур. " + tier);
+        }
+        else
+        {
+            label = Localization.T("Склад ур. " + tier + " • " + cost + " зол. (H)");
+        }
+
+        if (label != lastStorageLabel)
+        {
+            lastStorageLabel = label;
+            if (storageButtonLabel != null) storageButtonLabel.text = label;
+        }
+
+        bool canUpgrade = !atMax && gold >= cost;
+        if (storageButton.interactable != canUpgrade) storageButton.interactable = canUpgrade;
+
+        Image image = storageButton.targetGraphic as Image;
+        if (image != null) image.color = canUpgrade ? ButtonColor : ButtonDisabled;
+    }
+
+    private void RefreshSelectedPanel()
+    {
+        if (selectedPanel == null) return;
+
+        BuildingHealth selected = buildManager != null ? buildManager.SelectedBuilding : null;
+        if (selected != null && selected.IsDestroyed) selected = null;
+
+        bool visible = selected != null;
+        if (selectedPanel.activeSelf != visible)
+        {
+            selectedPanel.SetActive(visible);
+        }
+
+        if (!visible)
+        {
+            cachedSelected = null;
+            return;
+        }
+
+        EconomyManager economy = EconomyManager.Instance;
+        int gold = economy != null ? economy.Gold : 0;
+        int level = selected.Level;
+        int maxLevel = selected.MaxLevel;
+        int hp = Mathf.CeilToInt(selected.CurrentHealth);
+        int maxHp = Mathf.CeilToInt(selected.MaxHealth);
+        int repairCost = selected.NeedsRepair ? selected.GetRepairCost() : 0;
+        int upgradeCost = level < maxLevel ? selected.GetUpgradeCost() : 0;
+        bool needsRepair = repairCost > 0;
+        bool atMaxLevel = level >= maxLevel;
+
+        bool changed = cachedSelected != selected || cachedLevel != level ||
+                       cachedHp != hp || cachedMaxHp != maxHp ||
+                       cachedRepairCost != repairCost || cachedUpgradeCost != upgradeCost ||
+                       cachedGold != gold || cachedNeedsRepair != needsRepair ||
+                       cachedAtMaxLevel != atMaxLevel;
+
+        if (!changed) return;
+
+        cachedSelected = selected;
+        cachedLevel = level;
+        cachedHp = hp;
+        cachedMaxHp = maxHp;
+        cachedRepairCost = repairCost;
+        cachedUpgradeCost = upgradeCost;
+        cachedGold = gold;
+        cachedNeedsRepair = needsRepair;
+        cachedAtMaxLevel = atMaxLevel;
+
+        selectedNameText.text = Localization.T(selected.DisplayName) +
+                                Localization.T(" • ур. " + level + "/" + maxLevel);
+        selectedHpText.text = Localization.T("Прочность: " + hp + " / " + maxHp);
+
+        // Ремонт
+        if (!needsRepair)
+        {
+            repairButtonLabel.text = Localization.T("Ремонт не нужен");
+            repairButton.interactable = false;
+        }
+        else
+        {
+            repairButtonLabel.text = Localization.T("Ремонт: " + repairCost + " зол. (R)");
+            repairButton.interactable = gold >= repairCost;
+        }
+        SetButtonTint(repairButton, repairButton.interactable);
+
+        // Улучшение
+        if (atMaxLevel)
+        {
+            upgradeButtonLabel.text = Localization.T("Макс. уровень");
+            upgradeButton.interactable = false;
+        }
+        else
+        {
+            upgradeButtonLabel.text = Localization.T("Улучшить: " + upgradeCost + " зол. (U)");
+            upgradeButton.interactable = gold >= upgradeCost;
+        }
+        SetButtonTint(upgradeButton, upgradeButton.interactable);
+
+        // Чего не хватает
+        string missing = string.Empty;
+        if (needsRepair && gold < repairCost)
+        {
+            missing = Localization.T("Ремонт: не хватает " + (repairCost - gold) + " зол.");
+        }
+        if (!atMaxLevel && gold < upgradeCost)
+        {
+            string upgradeMissing = Localization.T("Улучшение: не хватает " + (upgradeCost - gold) + " зол.");
+            missing = string.IsNullOrEmpty(missing) ? upgradeMissing : missing + "\n" + upgradeMissing;
+        }
+
+        selectedMissingText.text = missing;
+        if (selectedMissingText.gameObject.activeSelf != !string.IsNullOrEmpty(missing))
+        {
+            selectedMissingText.gameObject.SetActive(!string.IsNullOrEmpty(missing));
         }
     }
 
-    private void OnBuildingPlaced(GameObject building)
+    private static void SetButtonTint(Button button, bool enabled)
     {
-        if (building == null) return;
-        ShowToast("Построено: " + buildManager.GetDisplayName(buildManager.CurrentType));
+        if (button == null) return;
+        Image image = button.targetGraphic as Image;
+        if (image != null) image.color = enabled ? ButtonColor : ButtonDisabled;
+    }
+
+    private void RefreshHint(bool force)
+    {
+        if (hintText == null || buildManager == null) return;
+
+        bool placing = buildManager.IsPlacing;
+        if (!force && placing == lastPlacing) return;
+        lastPlacing = placing;
+
+        hintText.text = Localization.T(MobileBuild.IsMobile
+            ? (placing
+                ? "Тап по земле — поставить    •    Кнопки — повернуть    •    «ОТМЕНА» — убрать"
+                : "Джойстик — движение    •    Свайп — камера    •    «СТРОИТЬ» — постройки")
+            : (placing
+                ? "ЛКМ — поставить    •    Q / E — повернуть    •    ПКМ / Esc — отмена"
+                : "B — меню построек    •    1–6 — выбор    •    ПКМ — выбрать постройку    •    G — метка"));
     }
 
     private void ShowToast(string message)
     {
-        if (toastText == null) return;
+        if (toastText == null || string.IsNullOrEmpty(message)) return;
 
-        toastText.text = message;
+        toastText.text = Localization.T(message);
         toastText.color = new Color(1f, 0.85f, 0.3f, 1f);
-        toastHideTime = Time.unscaledTime + 1.6f;
-        toastFadeStart = toastHideTime;
+        toastHideTime = Time.unscaledTime + 1.8f;
     }
 
     private void UpdateToast()
@@ -207,6 +392,28 @@ public class EconomyHUD : MonoBehaviour
 
         c.a = Mathf.Max(0f, c.a - Time.unscaledDeltaTime * 1.5f);
         toastText.color = c;
+    }
+
+    // ---------- действия кнопок ----------
+
+    private void OnBuildClicked()
+    {
+        BuildRadialMenu.Show();
+    }
+
+    private void OnStorageClicked()
+    {
+        if (buildManager != null) buildManager.TryUpgradeStorage();
+    }
+
+    private void OnRepairClicked()
+    {
+        if (buildManager != null) buildManager.TryRepairSelected();
+    }
+
+    private void OnUpgradeClicked()
+    {
+        if (buildManager != null) buildManager.TryUpgradeSelected();
     }
 
     // ---------- построение UI ----------
@@ -226,7 +433,8 @@ public class EconomyHUD : MonoBehaviour
         scaler.matchWidthOrHeight = 0.5f;
 
         BuildResourcePanel(canvasGo.transform);
-        BuildPalette(canvasGo.transform);
+        BuildSelectedPanel(canvasGo.transform);
+        BuildHint(canvasGo.transform);
         BuildToast(canvasGo.transform);
     }
 
@@ -236,15 +444,25 @@ public class EconomyHUD : MonoBehaviour
         panel.anchorMin = new Vector2(0f, 1f);
         panel.anchorMax = new Vector2(0f, 1f);
         panel.pivot = new Vector2(0f, 1f);
-        panel.sizeDelta = new Vector2(300f, 200f);
+        panel.sizeDelta = new Vector2(430f, 196f);
         panel.anchoredPosition = new Vector2(20f, -20f);
 
         panel.gameObject.AddComponent<Image>().color = PanelColor;
 
         goldText = CreateResourceRow(panel, 0, new Color(1f, 0.84f, 0.3f));
-        foodText = CreateResourceRow(panel, 1, new Color(0.55f, 0.9f, 0.45f));
-        woodText = CreateResourceRow(panel, 2, new Color(0.78f, 0.6f, 0.35f));
-        stoneText = CreateResourceRow(panel, 3, new Color(0.75f, 0.78f, 0.85f));
+        woodText = CreateResourceRow(panel, 1, new Color(0.78f, 0.6f, 0.35f));
+        stoneText = CreateResourceRow(panel, 2, new Color(0.78f, 0.82f, 0.9f));
+
+        storageButton = CreatePanelButton(panel, "StorageButton", new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(16f, -140f), new Vector2(398f, 42f), 20, OnStorageClicked, out storageButtonLabel);
+
+        // Кнопка меню построек для ПК (на телефоне есть экранная кнопка «СТРОИТЬ»).
+        if (!MobileBuild.IsMobile)
+        {
+            buildButton = CreatePanelButton(parent, "BuildButton", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(20f, -226f), new Vector2(300f, 52f), 24, OnBuildClicked, out buildButtonLabel);
+            buildButtonLabel.text = Localization.T("ПОСТРОЙКИ (B)");
+        }
     }
 
     private Text CreateResourceRow(RectTransform panel, int index, Color color)
@@ -255,116 +473,154 @@ public class EconomyHUD : MonoBehaviour
         row.pivot = new Vector2(0.5f, 1f);
         row.offsetMin = new Vector2(0f, 0f);
         row.offsetMax = new Vector2(0f, 0f);
-        row.sizeDelta = new Vector2(-24f, 40f);
-        row.anchoredPosition = new Vector2(0f, -16f - index * 44f);
+        row.sizeDelta = new Vector2(-28f, 36f);
+        row.anchoredPosition = new Vector2(0f, -12f - index * 41f);
 
         Text text = row.gameObject.AddComponent<Text>();
         text.font = uiFont;
-        text.fontSize = 30;
+        text.fontSize = 25;
         text.color = color;
         text.alignment = TextAnchor.MiddleLeft;
         text.fontStyle = FontStyle.Bold;
+        text.raycastTarget = false;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
         text.text = "0";
         return text;
     }
 
-    private void BuildPalette(Transform parent)
+    private Button CreatePanelButton(Transform parent, string name, Vector2 anchor, Vector2 pivot,
+        Vector2 position, Vector2 size, int fontSize, UnityEngine.Events.UnityAction onClick, out Text label)
     {
-        const float width = 250f;
-        const float height = 96f;
-        const float gap = 10f;
+        RectTransform rect = CreateRect(name, parent);
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = pivot;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
 
-        int count = BuildManager.BuildingTypeCount;
-        float totalWidth = width * count + gap * (count - 1);
+        Image image = rect.gameObject.AddComponent<Image>();
+        image.color = ButtonColor;
+        image.raycastTarget = true;
 
-        RectTransform container = CreateRect("Palette", parent);
-        container.anchorMin = new Vector2(0.5f, 0f);
-        container.anchorMax = new Vector2(0.5f, 0f);
-        container.pivot = new Vector2(0.5f, 0f);
-        container.sizeDelta = new Vector2(totalWidth, height);
-        container.anchoredPosition = new Vector2(0f, 24f);
+        Button button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.transition = Selectable.Transition.None;
+        button.onClick.AddListener(onClick);
 
-        for (int i = 0; i < count; i++)
-        {
-            BuildManager.BuildingType type = (BuildManager.BuildingType)i;
+        label = CreateChildText(rect, fontSize, Color.white);
+        return button;
+    }
 
-            float x = -totalWidth / 2f + width / 2f + i * (width + gap);
+    private Text CreateChildText(RectTransform parent, int fontSize, Color color)
+    {
+        RectTransform rect = CreateRect("Label", parent);
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = new Vector2(8f, 4f);
+        rect.offsetMax = new Vector2(-8f, -4f);
 
-            RectTransform card = CreateRect("Card" + i, container);
-            card.anchorMin = new Vector2(0.5f, 0f);
-            card.anchorMax = new Vector2(0.5f, 0f);
-            card.pivot = new Vector2(0.5f, 0f);
-            card.sizeDelta = new Vector2(width, height);
-            card.anchoredPosition = new Vector2(x, 0f);
+        Text text = rect.gameObject.AddComponent<Text>();
+        text.font = uiFont;
+        text.fontSize = fontSize;
+        text.color = color;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.fontStyle = FontStyle.Bold;
+        text.raycastTarget = false;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        text.text = string.Empty;
+        return text;
+    }
 
-            Image bg = card.gameObject.AddComponent<Image>();
-            bg.color = NormalColor;
-            paletteBackgrounds[i] = bg;
+    private void BuildSelectedPanel(Transform parent)
+    {
+        RectTransform panel = CreateRect("SelectedBuildingPanel", parent);
+        panel.anchorMin = new Vector2(1f, 1f);
+        panel.anchorMax = new Vector2(1f, 1f);
+        panel.pivot = new Vector2(1f, 1f);
+        panel.sizeDelta = new Vector2(460f, 252f);
+        panel.anchoredPosition = MobileBuild.IsMobile ? new Vector2(-20f, -166f) : new Vector2(-20f, -20f);
+        panel.gameObject.AddComponent<Image>().color = SelectedPanelColor;
+        selectedPanel = panel.gameObject;
 
-            RectTransform keyRect = CreateRect("Key", card);
-            keyRect.anchorMin = new Vector2(0f, 1f);
-            keyRect.anchorMax = new Vector2(0f, 1f);
-            keyRect.pivot = new Vector2(0f, 1f);
-            keyRect.sizeDelta = new Vector2(32f, 32f);
-            keyRect.anchoredPosition = new Vector2(8f, -8f);
+        selectedNameText = CreatePanelText(panel, "Name", 24, FontStyle.Bold, Color.white,
+            new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -10f), new Vector2(424f, 34f));
+        selectedHpText = CreatePanelText(panel, "Hp", 20, FontStyle.Normal, new Color(0.85f, 0.92f, 0.82f),
+            new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -46f), new Vector2(424f, 28f));
 
-            Text keyText = keyRect.gameObject.AddComponent<Text>();
-            keyText.font = uiFont;
-            keyText.fontSize = 22;
-            keyText.alignment = TextAnchor.MiddleCenter;
-            keyText.fontStyle = FontStyle.Bold;
-            keyText.color = Color.white;
-            keyText.text = (i + 1).ToString();
-            paletteKeys[i] = keyText;
+        repairButton = CreatePanelButton(panel, "RepairButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(0f, -84f), new Vector2(424f, 46f), 21, OnRepairClicked, out repairButtonLabel);
+        upgradeButton = CreatePanelButton(panel, "UpgradeButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(0f, -136f), new Vector2(424f, 46f), 21, OnUpgradeClicked, out upgradeButtonLabel);
 
-            RectTransform titleRect = CreateRect("Title", card);
-            titleRect.anchorMin = new Vector2(0f, 1f);
-            titleRect.anchorMax = new Vector2(1f, 1f);
-            titleRect.pivot = new Vector2(0.5f, 1f);
-            titleRect.sizeDelta = new Vector2(-52f, 40f);
-            titleRect.anchoredPosition = new Vector2(24f, -6f);
+        selectedMissingText = CreatePanelText(panel, "Missing", 17, FontStyle.Normal, MissingColor,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -188f), new Vector2(424f, 54f));
+        selectedMissingText.alignment = TextAnchor.UpperCenter;
 
-            Text title = titleRect.gameObject.AddComponent<Text>();
-            title.font = uiFont;
-            title.fontSize = 18;
-            title.alignment = TextAnchor.MiddleLeft;
-            title.fontStyle = FontStyle.Bold;
-            title.color = AffordableText;
-            title.horizontalOverflow = HorizontalWrapMode.Overflow;
-            title.text = buildManager != null ? buildManager.GetDisplayName(type) : "Постройка";
-            paletteTitles[i] = title;
+        selectedPanel.SetActive(false);
+    }
 
-            RectTransform costRect = CreateRect("Cost", card);
-            costRect.anchorMin = new Vector2(0f, 0f);
-            costRect.anchorMax = new Vector2(1f, 0f);
-            costRect.pivot = new Vector2(0.5f, 0f);
-            costRect.sizeDelta = new Vector2(-20f, 34f);
-            costRect.anchoredPosition = new Vector2(0f, 8f);
+    private Text CreatePanelText(RectTransform panel, string name, int size, FontStyle style, Color color,
+        Vector2 anchor, Vector2 pivot, Vector2 position, Vector2 rectSize)
+    {
+        RectTransform rect = CreateRect(name, panel);
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = pivot;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = rectSize;
 
-            Text cost = costRect.gameObject.AddComponent<Text>();
-            cost.font = uiFont;
-            cost.fontSize = 15;
-            cost.alignment = TextAnchor.MiddleLeft;
-            cost.color = AffordableText;
-            cost.horizontalOverflow = HorizontalWrapMode.Overflow;
-            cost.text = "";
-            paletteCosts[i] = cost;
-        }
+        Text text = rect.gameObject.AddComponent<Text>();
+        text.font = uiFont;
+        text.fontSize = size;
+        text.fontStyle = style;
+        text.color = color;
+        text.alignment = TextAnchor.MiddleLeft;
+        text.raycastTarget = false;
+        text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        text.text = string.Empty;
+        return text;
+    }
 
+    private void BuildHint(Transform parent)
+    {
         RectTransform hint = CreateRect("Hint", parent);
-        hint.anchorMin = new Vector2(0.5f, 0f);
-        hint.anchorMax = new Vector2(0.5f, 0f);
-        hint.pivot = new Vector2(0.5f, 0f);
-        hint.sizeDelta = new Vector2(1500f, 32f);
-        hint.anchoredPosition = new Vector2(0f, 128f);
+        if (MobileBuild.IsMobile)
+        {
+            // На телефоне подсказка уходит под панель волн, чтобы не
+            // пересекаться с джойстиком и кнопками боя.
+            hint.anchorMin = new Vector2(0.5f, 1f);
+            hint.anchorMax = new Vector2(0.5f, 1f);
+            hint.pivot = new Vector2(0.5f, 1f);
+            hint.sizeDelta = new Vector2(1500f, 32f);
+            hint.anchoredPosition = new Vector2(0f, -124f);
+        }
+        else
+        {
+            hint.anchorMin = new Vector2(0.5f, 0f);
+            hint.anchorMax = new Vector2(0.5f, 0f);
+            hint.pivot = new Vector2(0.5f, 0f);
+            hint.sizeDelta = new Vector2(1700f, 32f);
+            hint.anchoredPosition = new Vector2(0f, 128f);
+        }
 
         hintText = hint.gameObject.AddComponent<Text>();
         hintText.font = uiFont;
-        hintText.fontSize = 21;
+        hintText.fontSize = MobileBuild.IsMobile ? 26 : 21;
         hintText.alignment = TextAnchor.MiddleCenter;
-        hintText.color = new Color(1f, 1f, 1f, 0.7f);
-        hintText.text = "1–7 — выбрать постройку    •    B — режим строительства    •    Shift — бег";
+        hintText.color = new Color(1f, 1f, 1f, MobileBuild.IsMobile ? 0.85f : 0.7f);
+        hintText.raycastTarget = false;
+        hintText.text = string.Empty;
         hintText.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+        if (MobileBuild.IsMobile)
+        {
+            // На телефоне подсказка лежит на траве и должна оставаться читаемой.
+            Outline hintOutline = hintText.gameObject.AddComponent<Outline>();
+            hintOutline.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            hintOutline.effectDistance = new Vector2(1.5f, -1.5f);
+        }
     }
 
     private void BuildToast(Transform parent)
@@ -373,7 +629,7 @@ public class EconomyHUD : MonoBehaviour
         toastRect.anchorMin = new Vector2(0.5f, 0f);
         toastRect.anchorMax = new Vector2(0.5f, 0f);
         toastRect.pivot = new Vector2(0.5f, 0f);
-        toastRect.sizeDelta = new Vector2(900f, 48f);
+        toastRect.sizeDelta = new Vector2(1100f, 48f);
         toastRect.anchoredPosition = new Vector2(0f, 176f);
 
         toastText = toastRect.gameObject.AddComponent<Text>();
@@ -381,6 +637,7 @@ public class EconomyHUD : MonoBehaviour
         toastText.fontSize = 30;
         toastText.alignment = TextAnchor.MiddleCenter;
         toastText.color = new Color(1f, 0.85f, 0.3f, 0f);
+        toastText.raycastTarget = false;
         toastText.text = "";
     }
 
@@ -393,17 +650,48 @@ public class EconomyHUD : MonoBehaviour
 
     private static Font LoadFont()
     {
-        Font font = null;
-
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null) { try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { } }
-
-        if (font == null)
-        {
-            Font[] fonts = Resources.FindObjectsOfTypeAll<Font>();
-            if (fonts != null && fonts.Length > 0) font = fonts[0];
-        }
-
-        return font;
+        return UIFont.Get();
     }
+
+#if UNITY_EDITOR
+    public string GoldTextForTests => goldText != null ? goldText.text : string.Empty;
+    public string WoodTextForTests => woodText != null ? woodText.text : string.Empty;
+    public string StoneTextForTests => stoneText != null ? stoneText.text : string.Empty;
+    public string StorageButtonTextForTests => storageButtonLabel != null ? storageButtonLabel.text : string.Empty;
+    public string HintTextForTests => hintText != null ? hintText.text : string.Empty;
+    public string ToastTextForTests => toastText != null ? toastText.text : string.Empty;
+    public bool SelectedPanelVisibleForTests => selectedPanel != null && selectedPanel.activeSelf;
+    public string SelectedNameTextForTests => selectedNameText != null ? selectedNameText.text : string.Empty;
+    public string SelectedHpTextForTests => selectedHpText != null ? selectedHpText.text : string.Empty;
+    public string RepairButtonTextForTests => repairButtonLabel != null ? repairButtonLabel.text : string.Empty;
+    public string UpgradeButtonTextForTests => upgradeButtonLabel != null ? upgradeButtonLabel.text : string.Empty;
+    public string SelectedMissingTextForTests => selectedMissingText != null ? selectedMissingText.text : string.Empty;
+    public bool HasBuildButtonForTests => buildButton != null && buildButton.gameObject.activeInHierarchy;
+    public bool HasStorageButtonForTests => storageButton != null;
+
+    public void OpenBuildMenuForTests()
+    {
+        OnBuildClicked();
+    }
+
+    public void ClickStorageForTests()
+    {
+        OnStorageClicked();
+    }
+
+    public void ClickRepairForTests()
+    {
+        OnRepairClicked();
+    }
+
+    public void ClickUpgradeForTests()
+    {
+        OnUpgradeClicked();
+    }
+
+    public void ShowToastForTests(string message)
+    {
+        ShowToast(message);
+    }
+#endif
 }

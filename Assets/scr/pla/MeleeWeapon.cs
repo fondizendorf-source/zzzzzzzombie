@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -22,11 +23,39 @@ public class MeleeWeapon : MonoBehaviour
     [Tooltip("Круговой удар с процедурным пируэтом (молот)")]
     public bool spinAttack = false;
 
+    [Header("Вторая зона двойного оружия")]
+    [Tooltip("Копия оружия в левой руке: наносит урон и показывает цифры, " +
+             "но не дублирует звук замаха, хит-стоп и тряску камеры")]
+    public bool secondaryZone = false;
+
+    [Header("Дальний бой")]
+    [Tooltip("Оружие стреляет снарядами вместо удара по радиусу")]
+    public bool ranged = false;
+    public float projectileSpeed = 45f;
+    public float projectileLifetime = 4f;
+    [Tooltip("Доля гравитации, действующая на снаряд. 0 — прямой полёт")]
+    public float projectileGravity = 0.12f;
+    public int projectilesPerShot = 1;
+    [Tooltip("Полный угол разброса нескольких снарядов, градусы")]
+    public float projectileSpread = 0f;
+    [Range(0f, 1f)] public float projectileArmorPierce = 0.2f;
+    [Tooltip("Точка вылета снаряда. Если пусто — центр оружия")]
+    public Transform muzzle;
+
     private bool isWeaponActive = false;
     private readonly List<EnemyHealth> hitEnemiesThisAttack = new List<EnemyHealth>();
     private readonly List<EnemyHealth> sortedTargets = new List<EnemyHealth>();
     private PlayerAnimation playerAnimation;
     private WeaponTrailEffect trail;
+    private Coroutine rangedRoutine;
+    private ProceduralBowAim bowAim;
+    private bool rangedDrawActive;
+
+    // Урон стрелы растёт вместе с натяжением: от 35% до 100% базового.
+    private const float RangedDrawDuration = 0.5f;
+    private const float MinRangedDamageMultiplier = 0.35f;
+    private float rangedDrawPower;
+    private float rangedShotDamageMultiplier = 1f;
 
     // Параметры текущего шага комбо. Сбрасываются в конце окна удара.
     private float comboDamageMultiplier = 1f;
@@ -50,6 +79,9 @@ public class MeleeWeapon : MonoBehaviour
     /// <summary>Был ли последний удар завершающим в комбо.</summary>
     public bool LastAttackWasFinisher { get; private set; }
 
+    /// <summary>Лук натянут и ждёт отпускания кнопки атаки.</summary>
+    public bool IsRangedDrawActive => rangedDrawActive;
+
     /// <summary>Итоговый радиус последнего удара — для тестов и HUD.</summary>
     public float LastAttackRadius => activeRadius;
 
@@ -63,7 +95,13 @@ public class MeleeWeapon : MonoBehaviour
 
     public IReadOnlyList<EnemyHealth> LastHitEnemies => hitEnemiesThisAttack;
 
-    public DamageType CurrentDamageType => damageType;
+    public DamageType CurrentDamageType => EffectiveDamageType;
+
+    /// <summary>Тип урона с учётом огненного баффа.</summary>
+    public DamageType EffectiveDamageType =>
+        PlayerBuffs.Instance != null && PlayerBuffs.Instance.FireWeaponActive
+            ? DamageType.Fire
+            : damageType;
 
     private void Awake()
     {
@@ -72,6 +110,22 @@ public class MeleeWeapon : MonoBehaviour
 
     private void OnDisable()
     {
+        rangedDrawActive = false;
+        rangedDrawPower = 0f;
+        rangedShotDamageMultiplier = 1f;
+
+        if (rangedRoutine != null)
+        {
+            StopCoroutine(rangedRoutine);
+            rangedRoutine = null;
+        }
+
+        if (bowAim != null)
+        {
+            bowAim.CancelDraw();
+            bowAim = null;
+        }
+
         if (trail != null) trail.SetActive(false);
     }
 
@@ -89,13 +143,135 @@ public class MeleeWeapon : MonoBehaviour
         activeRadius = hitRadius * comboRadiusMultiplier;
         activeArc = Mathf.Clamp(attackArc * comboArcMultiplier, 30f, 360f);
 
-        GameAudio.PlaySwing();
+        // Вторая зона бьёт одновременно с основной: звук замаха уже есть.
+        if (!secondaryZone) GameAudio.PlaySwing();
 
-        if (trail != null) trail.SetActive(true);
+        if (trail != null) trail.SetActive(!ranged);
+
+        if (ranged)
+        {
+            FireRanged();
+            return;
+        }
 
         // Основная проверка попаданий — по радиусу/дуге. OnTriggerEnter оставлен
         // как страховка для очень быстрых рывков зомби.
         TryDamageEnemiesInRadius();
+    }
+
+    /// <summary>
+    /// Начинает натяжение лука. Стрела выпускается отдельно в ReleaseRangedAttack().
+    /// Для не-дальнего оружия сразу открывает обычное окно удара.
+    /// </summary>
+    public void BeginRangedAttack()
+    {
+        if (!ranged)
+        {
+            StartAttackWindow();
+            return;
+        }
+
+        if (rangedRoutine != null)
+        {
+            StopCoroutine(rangedRoutine);
+            rangedRoutine = null;
+        }
+
+        bowAim = GetComponentInParent<ProceduralBowAim>();
+        rangedDrawActive = true;
+        rangedDrawPower = 0f;
+        rangedShotDamageMultiplier = 1f;
+        rangedRoutine = StartCoroutine(RangedDrawRoutine());
+    }
+
+    /// <summary>
+    /// Отпускает тетиву и выпускает стрелу. Вызывается в момент отпускания
+    /// кнопки атаки, а не в начале натяжения.
+    /// </summary>
+    public void ReleaseRangedAttack()
+    {
+        if (!ranged || !rangedDrawActive) return;
+
+        rangedDrawActive = false;
+
+        if (rangedRoutine != null)
+        {
+            StopCoroutine(rangedRoutine);
+            rangedRoutine = null;
+        }
+
+        // Чем сильнее успели натянуть, тем выше урон; полное натяжение — 100%.
+        rangedShotDamageMultiplier =
+            Mathf.Lerp(MinRangedDamageMultiplier, 1f, Mathf.Clamp01(rangedDrawPower));
+
+        if (bowAim != null) bowAim.ReleaseString();
+
+        // Стрела вылетает ровно в момент отпускания кнопки.
+        StartAttackWindow();
+
+        rangedRoutine = StartCoroutine(RangedReleaseRoutine());
+    }
+
+    /// <summary>Прерывает натяжение, например при смене оружия.</summary>
+    public void CancelRangedAttack()
+    {
+        rangedDrawActive = false;
+        rangedDrawPower = 0f;
+        rangedShotDamageMultiplier = 1f;
+
+        if (rangedRoutine != null)
+        {
+            StopCoroutine(rangedRoutine);
+            rangedRoutine = null;
+        }
+
+        if (bowAim != null)
+        {
+            bowAim.CancelDraw();
+            bowAim = null;
+        }
+
+        EndAttackWindow();
+    }
+
+    private IEnumerator RangedDrawRoutine()
+    {
+        float elapsed = 0f;
+
+        while (rangedDrawActive && elapsed < RangedDrawDuration)
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / RangedDrawDuration);
+
+            rangedDrawPower = Mathf.SmoothStep(0f, 1f, t);
+
+            if (bowAim != null)
+            {
+                bowAim.SetDraw(rangedDrawPower);
+            }
+
+            yield return null;
+        }
+
+        if (!rangedDrawActive) yield break;
+
+        rangedDrawPower = 1f;
+        if (bowAim != null) bowAim.SetDraw(1f);
+
+        // Держим тетиву натянутой, пока игрок не отпустит кнопку.
+        while (rangedDrawActive)
+        {
+            yield return null;
+        }
+    }
+
+    private IEnumerator RangedReleaseRoutine()
+    {
+        const float releaseDuration = 0.17f;
+        yield return new WaitForSeconds(releaseDuration);
+
+        EndAttackWindow();
+        rangedRoutine = null;
     }
 
     /// <summary>
@@ -135,7 +311,17 @@ public class MeleeWeapon : MonoBehaviour
     /// <summary>Пересоздаёт след под текущую модель оружия и тип урона.</summary>
     public void RefreshTrail()
     {
-        trail = WeaponTrailEffect.Attach(this, damageType);
+        if (ranged)
+        {
+            if (trail != null)
+            {
+                Destroy(trail.gameObject);
+                trail = null;
+            }
+            return;
+        }
+
+        trail = WeaponTrailEffect.Attach(this, EffectiveDamageType);
     }
 
     private void TryDamageEnemiesInRadius()
@@ -182,10 +368,26 @@ public class MeleeWeapon : MonoBehaviour
         float finalDamage = damage * comboDamageMultiplier;
         if (finisherAttack) finalDamage *= finisherDamageMultiplier;
 
+        // Естественные связки: двуручный меч сильнее по замедленным шипами,
+        // молот — по оглушённым целям.
+        GameBalanceConfig balance = GameBalanceConfig.Load();
+        bool isGreatsword = damageType == DamageType.Slashing && maxTargets >= 5;
+        bool isHammer = damageType == DamageType.Blunt && spinAttack;
+        if (isGreatsword && enemy.IsSlowed)
+        {
+            finalDamage *= 1f + Mathf.Max(0f, balance.greatswordTrapBonus);
+        }
+        if (isHammer && enemy.IsStunned)
+        {
+            finalDamage *= 1f + Mathf.Max(0f, balance.hammerStunnedBonus);
+        }
+
+        DamageType effectiveType = EffectiveDamageType;
+
         enemy.TakeDamage(new DamageInfo
         {
             amount = finalDamage,
-            type = damageType,
+            type = effectiveType,
             point = hitPoint,
             direction = hitDirection,
             armorPierce = armorPierce,
@@ -194,19 +396,30 @@ public class MeleeWeapon : MonoBehaviour
             isFinisher = finisherAttack
         });
 
+        // Заморозка от ледяного баффа: каждое попадание ненадолго сковывает цель.
+        if (PlayerBuffs.Instance != null && PlayerBuffs.Instance.FrostWeaponActive)
+        {
+            enemy.Freeze(PlayerBuffs.Instance.FrostHitFreezeDuration);
+        }
+
         LastHitTime = Time.time;
         hitEnemiesThisAttack.Add(enemy);
 
-        if (!firstHit) return;
+        // У копии в левой руке урон и цифры свои, а эффекты камеры
+        // не должны срабатывать второй раз за тот же удар.
+        if (secondaryZone || !firstHit) return;
 
         // Первое попадание даёт основной хит-стоп и тряску камеры.
-        switch (damageType)
+        switch (effectiveType)
         {
             case DamageType.Blunt:
                 GameTime.HitStop(0.085f, 0.10f);
                 break;
             case DamageType.Piercing:
                 GameTime.HitStop(0.045f, 0.07f);
+                break;
+            case DamageType.Fire:
+                GameTime.HitStop(0.05f, 0.08f);
                 break;
             default:
                 GameTime.HitStop(0.055f, 0.08f);
@@ -216,10 +429,84 @@ public class MeleeWeapon : MonoBehaviour
         CameraFollow camera = FindFirstObjectByType<CameraFollow>();
         if (camera != null)
         {
-            float shake = damageType == DamageType.Blunt ? 0.24f : 0.11f;
+            float shake = effectiveType == DamageType.Blunt ? 0.24f : 0.11f;
             if (spinAttack) shake += 0.06f;
             camera.AddShake(shake);
         }
+    }
+
+    /// <summary>
+    /// Выстрел из лука. Направление берётся из центра экрана: так стрела летит
+    /// туда, куда смотрит игрок, а не просто вперёд по горизонтали.
+    /// </summary>
+    private void FireRanged()
+    {
+        Vector3 origin = muzzle != null ? muzzle.position : transform.position;
+        Vector3 direction = GetAimDirection(origin);
+
+        int count = Mathf.Max(1, projectilesPerShot);
+        float spread = Mathf.Max(0f, projectileSpread);
+
+        float finalDamage = damage * comboDamageMultiplier * rangedShotDamageMultiplier;
+        if (finisherAttack) finalDamage *= finisherDamageMultiplier;
+
+        bool fire = PlayerBuffs.Instance != null && PlayerBuffs.Instance.FireWeaponActive;
+        bool frost = PlayerBuffs.Instance != null && PlayerBuffs.Instance.FrostWeaponActive;
+        float freezeDuration = PlayerBuffs.Instance != null
+            ? PlayerBuffs.Instance.FrostHitFreezeDuration
+            : 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float angle = count <= 1
+                ? 0f
+                : Mathf.Lerp(-spread * 0.5f, spread * 0.5f, i / (float)(count - 1));
+
+            Vector3 shotDirection = Quaternion.AngleAxis(angle, Vector3.up) * direction;
+
+            PlayerArrow.Spawn(origin, shotDirection, finalDamage, EffectiveDamageType,
+                projectileSpeed, projectileLifetime, projectileGravity,
+                fire, frost, freezeDuration, projectileArmorPierce, shieldPierce);
+        }
+
+        rangedShotDamageMultiplier = 1f;
+
+        CameraFollow camera = FindFirstObjectByType<CameraFollow>();
+        if (camera != null) camera.AddShake(0.05f);
+    }
+
+    private Vector3 GetAimDirection(Vector3 origin)
+    {
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f));
+
+            int mask = ~0;
+            int playerLayer = LayerMask.NameToLayer("Player");
+            if (playerLayer >= 0) mask &= ~(1 << playerLayer);
+            int ragdollLayer = LayerMask.NameToLayer("Ragdoll");
+            if (ragdollLayer >= 0) mask &= ~(1 << ragdollLayer);
+
+            Vector3 aimPoint = ray.GetPoint(60f);
+            if (Physics.Raycast(ray, out RaycastHit hit, 200f, mask, QueryTriggerInteraction.Ignore))
+            {
+                aimPoint = hit.point;
+            }
+
+            Vector3 direction = aimPoint - origin;
+            if (direction.sqrMagnitude > 0.01f)
+            {
+                direction.Normalize();
+                // Страховка от выстрела себе за спину, если камера близко к стене.
+                if (Vector3.Dot(direction, transform.root.forward) > 0.05f)
+                {
+                    return direction;
+                }
+            }
+        }
+
+        return transform.root.forward;
     }
 
     /// <summary>
@@ -273,6 +560,7 @@ public class MeleeWeapon : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
+        if (ranged) return;
         if (!isWeaponActive) return;
         if (maxTargets > 0 && hitEnemiesThisAttack.Count >= maxTargets) return;
 
