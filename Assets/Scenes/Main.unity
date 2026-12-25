@@ -3834,6 +3834,21 @@ MonoBehaviour:
   spineSocket: {fileID: 0}
   meleeWeapon: {fileID: 158778200}
   oldSwordName: Sword2
+  ppTorch: {fileID: 3947225952642366381, guid: 3edd5014e6a3fc54c8a31dee96544be5, type: 3}
+  ppFist: {fileID: 9184912300063974634, guid: c4ce080535d87ee41a1553c060fa3144, type: 3}
+  ppHammer: {fileID: 2939461966237491692, guid: 6dc5bbadc807ebe4d926b32d4cee4f6f, type: 3}
+  ppBattleAxe: {fileID: 381841188022926127, guid: 2fb5024f5f565704c99523d552086f65, type: 3}
+  ppGreatAxe: {fileID: 8047764633477264512, guid: a250c778e48c73742ae531b8c9a9bd17, type: 3}
+  ppThrowingKnife: {fileID: 6408620296710554593, guid: d1861434b39b5f24fa7e382f70176249, type: 3}
+  ppDagger: {fileID: 323333351367080586, guid: 87b744073f89d274ea9986018a77d4e4, type: 3}
+  ppSpearShort: {fileID: 8264137675185652934, guid: 87a7691b577e73842977fe43683577b1, type: 3}
+  ppSpearLong: {fileID: 4115183322126277114, guid: 5b461363c3ad570408bfe9eb2a74ee40, type: 3}
+  ppSword: {fileID: 5648164778633679083, guid: b99eeca4b92b0b2408bdea5f80af2b65, type: 3}
+  ppLongSword: {fileID: 8133399767090564659, guid: fa7576413fbf339459d948aa3d3ebbe5, type: 3}
+  ppScythe: {fileID: 4926703055965546900, guid: bc956f77213138048b30d54ab626e70a, type: 3}
+  ppBow: {fileID: 4228365931688133127, guid: a289b446aad1c354c849ab51a03a78ab, type: 3}
+  ppQuiver: {fileID: 2418651357176561697, guid: aad88b220de78a8479c297a4c9a83c5a, type: 3}
+  ppArrow: {fileID: 299104432121230754, guid: 96711372ac71aa94d8ef04b40e9445f9, type: 3}
   dualWieldAnimatorOverride: {fileID: 0}
 --- !u!114 &788938903
 MonoBehaviour:

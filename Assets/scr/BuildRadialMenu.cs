@@ -125,6 +125,12 @@ public class BuildRadialMenu : MonoBehaviour
     {
         if (instance != this) return;
 
+        if (WeaponSystem.IsAnyBranchChoicePending)
+        {
+            if (isOpen) CloseInternal();
+            return;
+        }
+
         if (isOpen)
         {
             AnimateOpen();
@@ -176,6 +182,7 @@ public class BuildRadialMenu : MonoBehaviour
     {
         if (isOpen) return;
         if (GameTime.IsPaused) return;
+        if (WeaponSystem.IsAnyBranchChoicePending) return;
 
         ResolveBuildManager();
         if (buildManager == null) return;

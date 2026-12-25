@@ -1520,47 +1520,45 @@ public static class GameSetup
         decor.transform.localPosition = Vector3.zero;
         decor.transform.localRotation = Quaternion.identity;
 
+        float offset = radius + 1.6f;
         if (kind == BuildZoneKind.Forest)
         {
-            const int treeCount = 18;
-            for (int i = 0; i < treeCount; i++)
-            {
-                float angle = (i / (float)treeCount) * Mathf.PI * 2f + Mathf.Sin(i * 12.9898f) * 0.14f;
-                float distance = radius + 1.6f + Mathf.Abs(Mathf.Sin(i * 4.1414f)) * 2.8f;
-                Vector3 local = new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance);
-                float scale = 0.8f + Mathf.Abs(Mathf.Sin(i * 7.13f)) * 0.55f;
-
-                GameObject tree = new GameObject("Tree" + i);
-                tree.transform.SetParent(decor.transform, false);
-                tree.transform.localPosition = local;
-                tree.transform.localRotation = Quaternion.Euler(0f, i * 47f, 0f);
-                tree.transform.localScale = Vector3.one * scale;
-
-                Cylinder(tree.transform, "Trunk", new Vector3(0f, 0.7f, 0f), 0.16f, 1.4f, palette.DarkWood, Quaternion.identity);
-                Cylinder(tree.transform, "CrownLow", new Vector3(0f, 1.55f, 0f), 0.85f, 0.85f, palette.Leaf, Quaternion.identity);
-                Cylinder(tree.transform, "CrownMid", new Vector3(0f, 2.15f, 0f), 0.62f, 0.75f, palette.Leaf, Quaternion.identity);
-                Cylinder(tree.transform, "CrownTop", new Vector3(0f, 2.68f, 0f), 0.38f, 0.68f, palette.Leaf, Quaternion.identity);
-            }
+            // Compact wood deposits (log piles) near the zone, not bulky.
+            CreateLogPileDecor(decor.transform, new Vector3(offset, 0f, -1.2f), 0f);
+            CreateLogPileDecor(decor.transform, new Vector3(offset + 0.8f, 0f, 1.4f), 18f);
+            CreateLogPileDecor(decor.transform, new Vector3(-offset, 0f, 0.8f), -12f);
         }
         else if (kind == BuildZoneKind.Rocky)
         {
-            const int rockCount = 16;
-            Material[] rockMaterials = { palette.Stone, palette.DarkStone, palette.LightStone };
-            for (int i = 0; i < rockCount; i++)
-            {
-                float angle = (i / (float)rockCount) * Mathf.PI * 2f + Mathf.Cos(i * 9.731f) * 0.12f;
-                float distance = radius + 1.5f + Mathf.Abs(Mathf.Cos(i * 3.371f)) * 2.6f;
-                Vector3 local = new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance);
-                float size = 1.0f + Mathf.Abs(Mathf.Sin(i * 5.77f)) * 1.1f;
-
-                GameObject rock = BoxRot(decor.transform, "Rock" + i,
-                    local + Vector3.up * (size * 0.32f),
-                    new Vector3(size * 1.25f, size * 0.85f, size),
-                    rockMaterials[i % rockMaterials.Length],
-                    Quaternion.Euler(Mathf.Sin(i * 2.1f) * 12f, i * 53f, Mathf.Cos(i * 1.7f) * 10f));
-                rock.name = "Rock" + i;
-            }
+            // Compact stone deposits near the zone, not bulky.
+            CreateStonePileDecor(decor.transform, new Vector3(offset, 0f, -0.8f), 10f);
+            CreateStonePileDecor(decor.transform, new Vector3(-offset, 0f, 1.0f), -20f);
+            CreateStonePileDecor(decor.transform, new Vector3(offset - 0.5f, 0f, 1.8f), 35f);
         }
+    }
+
+    private static void CreateLogPileDecor(Transform parent, Vector3 localPos, float yRot)
+    {
+        GameObject pile = new GameObject("LogPile");
+        pile.transform.SetParent(parent, false);
+        pile.transform.localPosition = localPos;
+        pile.transform.localRotation = Quaternion.Euler(0f, yRot, 0f);
+
+        Cylinder(pile.transform, "Log1", new Vector3(-0.25f, 0.18f, 0f), 0.18f, 1.8f, palette.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(pile.transform, "Log2", new Vector3(0.25f, 0.18f, 0f), 0.18f, 1.8f, palette.Wood, Quaternion.Euler(0f, 0f, 90f));
+        Cylinder(pile.transform, "Log3", new Vector3(0f, 0.5f, 0f), 0.17f, 1.7f, palette.DarkWood, Quaternion.Euler(0f, 0f, 90f));
+    }
+
+    private static void CreateStonePileDecor(Transform parent, Vector3 localPos, float yRot)
+    {
+        GameObject pile = new GameObject("StonePile");
+        pile.transform.SetParent(parent, false);
+        pile.transform.localPosition = localPos;
+        pile.transform.localRotation = Quaternion.Euler(0f, yRot, 0f);
+
+        BoxRot(pile.transform, "Stone1", new Vector3(0f, 0.22f, 0f), new Vector3(0.9f, 0.44f, 0.7f), palette.Stone, Quaternion.Euler(0f, 8f, 0f));
+        BoxRot(pile.transform, "Stone2", new Vector3(0.45f, 0.16f, 0.35f), new Vector3(0.55f, 0.32f, 0.5f), palette.DarkStone, Quaternion.Euler(0f, -18f, 0f));
+        BoxRot(pile.transform, "Stone3", new Vector3(-0.15f, 0.52f, 0.05f), new Vector3(0.5f, 0.28f, 0.45f), palette.LightStone, Quaternion.Euler(0f, 22f, 0f));
     }
 
     private static void SetupPlayerInScene(AnimatorController playerController)

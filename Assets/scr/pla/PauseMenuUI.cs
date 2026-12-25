@@ -13,6 +13,8 @@ using YandexGames;
 public class PauseMenuUI : MonoBehaviour
 {
     private const string SensitivityKey = "MouseSensitivity";
+    private const string ResolutionIndexKey = "DisplayResolutionIndex";
+    private const string FullscreenModeKey = "DisplayFullscreenMode";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -36,10 +38,21 @@ public class PauseMenuUI : MonoBehaviour
     private Text sensitivityValue;
     private Text recordText;
     private Text hintText;
+    private Text resolutionValue;
+    private Text modeValue;
     private Button rewardedButton;
     private Button quitButton;
     private bool rewardedBusy;
     private bool restartBusy;
+
+    private static readonly Vector2Int[] ResolutionOptions =
+    {
+        new Vector2Int(1280, 720),
+        new Vector2Int(1366, 768),
+        new Vector2Int(1600, 900),
+        new Vector2Int(1920, 1080),
+        new Vector2Int(2560, 1440)
+    };
 
     private static readonly Color OverlayColor = new Color(0.02f, 0.025f, 0.04f, 0.8f);
     private static readonly Color PanelColor = new Color(0.07f, 0.08f, 0.11f, 0.97f);
@@ -81,6 +94,7 @@ public class PauseMenuUI : MonoBehaviour
         instance = this;
         DontDestroyOnLoad(gameObject);
         uiFont = LoadFont();
+        ApplySavedDisplaySettings();
     }
 
     private void OnDestroy()
@@ -213,6 +227,8 @@ public class PauseMenuUI : MonoBehaviour
             int wave = WaveManager.Instance != null ? WaveManager.Instance.CurrentWave : 0;
             recordText.text = Localization.T("Волна: " + wave + "   •   Рекорд: " + best);
         }
+
+        UpdateDisplayLabels();
     }
 
     private void OnVolumeChanged(float value)
@@ -349,7 +365,7 @@ public class PauseMenuUI : MonoBehaviour
         panel.anchorMin = new Vector2(0.5f, 0.5f);
         panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.sizeDelta = new Vector2(780f, 900f);
+        panel.sizeDelta = new Vector2(780f, 980f);
         panel.anchoredPosition = Vector2.zero;
         panel.gameObject.AddComponent<Image>().color = PanelColor;
 
@@ -360,22 +376,26 @@ public class PauseMenuUI : MonoBehaviour
         recordText = CreateText("Record", panel, 24, FontStyle.Normal, new Color(0.82f, 0.87f, 0.94f));
         SetRect(recordText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -104f), new Vector2(600f, 40f));
 
-        volumeSlider = CreateSlider(panel, 100f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
-        sensitivitySlider = CreateSlider(panel, -10f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
+        volumeSlider = CreateSlider(panel, 120f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
+        sensitivitySlider = CreateSlider(panel, 20f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
 
-        CreateButton(panel, "Продолжить", -115f, new Color(0.18f, 0.55f, 0.28f), Close);
-        CreateButton(panel, "Начать заново", -200f, new Color(0.55f, 0.25f, 0.2f), Restart);
+        // Display settings (resolution / window mode).
+        CreateDisplayRow(panel, -70f, "Разрешение", out resolutionValue, CycleResolution);
+        CreateDisplayRow(panel, -130f, "Режим экрана", out modeValue, CycleFullscreenMode);
 
-        rewardedButton = CreateButton(panel, "РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ", new Vector2(115f, -285f),
+        CreateButton(panel, "Продолжить", -215f, new Color(0.18f, 0.55f, 0.28f), Close);
+        CreateButton(panel, "Начать заново", -295f, new Color(0.55f, 0.25f, 0.2f), Restart);
+
+        rewardedButton = CreateButton(panel, "РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ", new Vector2(115f, -375f),
             new Vector2(220f, 64f), new Color(0.55f, 0.38f, 0.12f), OnRewardedClicked, 17);
-        CreateButton(panel, "Лидерборд", new Vector2(-115f, -285f),
+        CreateButton(panel, "Лидерборд", new Vector2(-115f, -375f),
             new Vector2(220f, 64f), new Color(0.18f, 0.32f, 0.5f), LeaderboardUI.Show, 24);
 
-        quitButton = CreateButton(panel, "Выйти из игры", -370f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
+        quitButton = CreateButton(panel, "Выйти из игры", -450f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
         if (quitButton != null && IsWebGL()) quitButton.gameObject.SetActive(false);
 
         hintText = CreateText("Hint", panel, 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
-        SetRect(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -430f), new Vector2(700f, 32f));
+        SetRect(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -485f), new Vector2(700f, 32f));
         hintText.text = MobileBuild.IsMobile
             ? Localization.T("Нажми «Продолжить», чтобы вернуться")
             : Localization.T("Esc — продолжить игру   •   F10 — выйти");
@@ -507,6 +527,138 @@ public class PauseMenuUI : MonoBehaviour
         OnRewarded();
     }
 #endif
+
+    private void CreateDisplayRow(Transform parent, float y, string label, out Text valueText, UnityEngine.Events.UnityAction onClick)
+    {
+        Text labelText = CreateText("Label", parent, 24, FontStyle.Bold, new Color(0.9f, 0.93f, 0.98f));
+        SetRect(labelText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-210f, y), new Vector2(260f, 34f));
+        labelText.alignment = TextAnchor.MiddleLeft;
+        labelText.text = Localization.T(label);
+
+        RectTransform buttonRect = CreateRect(label + "Button", parent);
+        buttonRect.anchorMin = new Vector2(0.5f, 0.5f);
+        buttonRect.anchorMax = new Vector2(0.5f, 0.5f);
+        buttonRect.pivot = new Vector2(0.5f, 0.5f);
+        buttonRect.sizeDelta = new Vector2(300f, 44f);
+        buttonRect.anchoredPosition = new Vector2(150f, y);
+
+        Image bg = buttonRect.gameObject.AddComponent<Image>();
+        bg.color = new Color(0.16f, 0.18f, 0.23f, 1f);
+        Button btn = buttonRect.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        btn.onClick.AddListener(onClick);
+
+        valueText = CreateText("Value", buttonRect, 22, FontStyle.Normal, new Color(1f, 0.85f, 0.45f));
+        Stretch(valueText.rectTransform);
+        valueText.text = "";
+    }
+
+    private void UpdateDisplayLabels()
+    {
+        if (resolutionValue != null)
+        {
+            Vector2Int r = GetCurrentResolution();
+            resolutionValue.text = r.x + " x " + r.y;
+        }
+
+        if (modeValue != null)
+        {
+            modeValue.text = GetFullscreenModeLabel(GetCurrentFullscreenMode());
+        }
+    }
+
+    private static Vector2Int GetCurrentResolution()
+    {
+        int idx = GetSavedResolutionIndex();
+        if (idx >= 0 && idx < ResolutionOptions.Length) return ResolutionOptions[idx];
+        return new Vector2Int(Screen.width, Screen.height);
+    }
+
+    private static int GetSavedResolutionIndex()
+    {
+        int saved = PlayerPrefs.GetInt(ResolutionIndexKey, -1);
+        if (saved >= 0 && saved < ResolutionOptions.Length) return saved;
+
+        // Try to match current screen size.
+        for (int i = 0; i < ResolutionOptions.Length; i++)
+        {
+            if (ResolutionOptions[i].x == Screen.width && ResolutionOptions[i].y == Screen.height) return i;
+        }
+
+        // Default to 1920x1080 if present, else nearest.
+        for (int i = 0; i < ResolutionOptions.Length; i++)
+        {
+            if (ResolutionOptions[i].x == 1920 && ResolutionOptions[i].y == 1080) return i;
+        }
+        return ResolutionOptions.Length - 1;
+    }
+
+    private static FullScreenMode GetCurrentFullscreenMode()
+    {
+        int saved = PlayerPrefs.GetInt(FullscreenModeKey, -1);
+        if (saved == 0) return FullScreenMode.Windowed;
+        if (saved == 1) return FullScreenMode.FullScreenWindow;
+        if (saved == 2) return FullScreenMode.ExclusiveFullScreen;
+        return Screen.fullScreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
+    }
+
+    private static string GetFullscreenModeLabel(FullScreenMode mode)
+    {
+        switch (mode)
+        {
+            case FullScreenMode.Windowed: return Localization.T("Оконный");
+            case FullScreenMode.ExclusiveFullScreen: return Localization.T("Полный экран");
+            case FullScreenMode.FullScreenWindow:
+            default: return Localization.T("Безрамочный");
+        }
+    }
+
+    private void CycleResolution()
+    {
+        if (IsWebGL()) return;
+        int idx = GetSavedResolutionIndex();
+        idx = (idx + 1) % ResolutionOptions.Length;
+        PlayerPrefs.SetInt(ResolutionIndexKey, idx);
+        PlayerPrefs.Save();
+        ApplyDisplaySettings(ResolutionOptions[idx], GetCurrentFullscreenMode());
+        UpdateDisplayLabels();
+    }
+
+    private void CycleFullscreenMode()
+    {
+        if (IsWebGL()) return;
+        FullScreenMode mode = GetCurrentFullscreenMode();
+        FullScreenMode next;
+        switch (mode)
+        {
+            case FullScreenMode.Windowed: next = FullScreenMode.FullScreenWindow; break;
+            case FullScreenMode.FullScreenWindow: next = FullScreenMode.ExclusiveFullScreen; break;
+            default: next = FullScreenMode.Windowed; break;
+        }
+
+        int saved = next == FullScreenMode.Windowed ? 0 : (next == FullScreenMode.FullScreenWindow ? 1 : 2);
+        PlayerPrefs.SetInt(FullscreenModeKey, saved);
+        PlayerPrefs.Save();
+        ApplyDisplaySettings(GetCurrentResolution(), next);
+        UpdateDisplayLabels();
+    }
+
+    private static void ApplySavedDisplaySettings()
+    {
+        if (IsWebGL()) return;
+        // Only apply if user has saved a preference; otherwise keep current.
+        if (!PlayerPrefs.HasKey(ResolutionIndexKey) && !PlayerPrefs.HasKey(FullscreenModeKey)) return;
+
+        Vector2Int r = GetCurrentResolution();
+        FullScreenMode mode = GetCurrentFullscreenMode();
+        ApplyDisplaySettings(r, mode);
+    }
+
+    private static void ApplyDisplaySettings(Vector2Int resolution, FullScreenMode mode)
+    {
+        if (IsWebGL()) return;
+        Screen.SetResolution(Mathf.Max(640, resolution.x), Mathf.Max(360, resolution.y), mode);
+    }
 
     private static Text CreateText(string name, Transform parent, int size, FontStyle style, Color color)
     {

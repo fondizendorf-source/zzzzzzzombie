@@ -470,16 +470,25 @@ public class ZombieAI : MonoBehaviour
 
             if (hasNavAgent)
             {
-                // Если навмеш может провести зомби к игроку в обход построек —
-                // идём к игроку. Если путь неполный/невалидный — ломаем преграду.
                 bool complete = EvaluatePathTo(player.transform);
                 if (complete)
                 {
+                    // Path to player is clear (barricades can be bypassed).
+                    // Priority: destroy buildings first, then attack player.
                     pathBlocked = false;
+                    BuildingHealth buildingTarget = FindNearestBuildingExcludingBarricades();
+                    if (buildingTarget != null)
+                    {
+                        SetBuildingTarget(buildingTarget);
+                        return;
+                    }
+
+                    // No non-barricade buildings left - go for player (bypass barricades).
                     SetPlayerTarget(player);
                     return;
                 }
 
+                // Path is blocked: break through the blocker (including barricades).
                 pathBlocked = true;
                 BuildingHealth blocker = FindBlockerOnPath(player.transform);
                 if (blocker != null)
@@ -488,16 +497,32 @@ public class ZombieAI : MonoBehaviour
                     return;
                 }
 
+                // Fallback: prioritize any building, then player.
+                BuildingHealth anyBuilding = FindNearestBuilding();
+                if (anyBuilding != null)
+                {
+                    SetBuildingTarget(anyBuilding);
+                    return;
+                }
+
                 SetPlayerTarget(player);
                 return;
             }
 
-            // Вне навмеша (тесты/особые случаи): прямая проверка луча.
+            // No nav agent: prioritize buildings, but barricades are bypassed when not blocking.
             BuildingHealth fallbackBlocker = FindBlockingBuilding(player.transform);
             if (fallbackBlocker != null)
             {
                 pathBlocked = true;
                 SetBuildingTarget(fallbackBlocker);
+                return;
+            }
+
+            BuildingHealth nearestNonBarricade = FindNearestBuildingExcludingBarricades();
+            if (nearestNonBarricade != null)
+            {
+                pathBlocked = false;
+                SetBuildingTarget(nearestNonBarricade);
                 return;
             }
 
@@ -627,6 +652,29 @@ public class ZombieAI : MonoBehaviour
 
             float sqr = FlatSqrDistance(building.transform.position);
             if (sqr <= closestSqr)
+            {
+                closestSqr = sqr;
+                closest = building;
+            }
+        }
+
+        return closest;
+    }
+
+    private BuildingHealth FindNearestBuildingExcludingBarricades()
+    {
+        BuildingHealth closest = null;
+        float closestSqr = Mathf.Infinity;
+
+        var buildings = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < buildings.Count; i++)
+        {
+            BuildingHealth building = buildings[i];
+            if (building == null || building.IsDestroyed) continue;
+            if (building.Kind == BuildManager.BuildingType.StoneBarricade) continue;
+
+            float sqr = FlatSqrDistance(building.transform.position);
+            if (sqr < closestSqr)
             {
                 closestSqr = sqr;
                 closest = building;

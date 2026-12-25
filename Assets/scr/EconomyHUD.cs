@@ -38,6 +38,7 @@ public class EconomyHUD : MonoBehaviour
 
     private Text hintText;
     private bool lastPlacing;
+    private int lastWaveLockedState = -1;
 
     private BuildManager buildManager;
     private bool subscribed;
@@ -73,6 +74,7 @@ public class EconomyHUD : MonoBehaviour
     private int cachedGold = int.MinValue;
     private bool cachedNeedsRepair;
     private bool cachedAtMaxLevel;
+    private bool cachedPhaseLocked;
 
     private static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.08f, 0.78f);
     private static readonly Color SelectedPanelColor = new Color(0.05f, 0.06f, 0.08f, 0.84f);
@@ -157,7 +159,15 @@ public class EconomyHUD : MonoBehaviour
         cachedSelected = null;
         cachedLevel = cachedHp = cachedMaxHp = int.MinValue;
         cachedRepairCost = cachedUpgradeCost = cachedGold = int.MinValue;
+        cachedPhaseLocked = false;
+        lastWaveLockedState = -1;
         lastPlacing = buildManager != null && !buildManager.IsPlacing;
+    }
+
+    private static bool IsIntermissionPhase()
+    {
+        WaveManager wm = WaveManager.Instance;
+        return wm == null || wm.CurrentPhase == WaveManager.Phase.Intermission || wm.CurrentPhase == WaveManager.Phase.Stopped;
     }
 
     // ---------- обновление данных ----------
@@ -225,12 +235,17 @@ public class EconomyHUD : MonoBehaviour
         int tier = economy.StorageTier;
         int gold = economy.Gold;
         bool atMax = economy.StorageAtMaxTier;
+        bool phaseLocked = !IsIntermissionPhase();
         int cost = economy.GetStorageUpgradeCost();
 
         string label;
         if (atMax)
         {
             label = Localization.T("Склад: макс. ур. " + tier);
+        }
+        else if (phaseLocked)
+        {
+            label = Localization.T("Склад ур. " + tier + " • только между волнами");
         }
         else
         {
@@ -243,7 +258,7 @@ public class EconomyHUD : MonoBehaviour
             if (storageButtonLabel != null) storageButtonLabel.text = label;
         }
 
-        bool canUpgrade = !atMax && gold >= cost;
+        bool canUpgrade = !atMax && !phaseLocked && gold >= cost;
         if (storageButton.interactable != canUpgrade) storageButton.interactable = canUpgrade;
 
         Image image = storageButton.targetGraphic as Image;
@@ -279,12 +294,13 @@ public class EconomyHUD : MonoBehaviour
         int upgradeCost = level < maxLevel ? selected.GetUpgradeCost() : 0;
         bool needsRepair = repairCost > 0;
         bool atMaxLevel = level >= maxLevel;
+        bool phaseLocked = !IsIntermissionPhase();
 
         bool changed = cachedSelected != selected || cachedLevel != level ||
                        cachedHp != hp || cachedMaxHp != maxHp ||
                        cachedRepairCost != repairCost || cachedUpgradeCost != upgradeCost ||
                        cachedGold != gold || cachedNeedsRepair != needsRepair ||
-                       cachedAtMaxLevel != atMaxLevel;
+                       cachedAtMaxLevel != atMaxLevel || cachedPhaseLocked != phaseLocked;
 
         if (!changed) return;
 
@@ -297,6 +313,7 @@ public class EconomyHUD : MonoBehaviour
         cachedGold = gold;
         cachedNeedsRepair = needsRepair;
         cachedAtMaxLevel = atMaxLevel;
+        cachedPhaseLocked = phaseLocked;
 
         selectedNameText.text = Localization.T(selected.DisplayName) +
                                 Localization.T(" • ур. " + level + "/" + maxLevel);
@@ -306,6 +323,11 @@ public class EconomyHUD : MonoBehaviour
         if (!needsRepair)
         {
             repairButtonLabel.text = Localization.T("Ремонт не нужен");
+            repairButton.interactable = false;
+        }
+        else if (phaseLocked)
+        {
+            repairButtonLabel.text = Localization.T("Ремонт: только между волнами");
             repairButton.interactable = false;
         }
         else
@@ -321,6 +343,11 @@ public class EconomyHUD : MonoBehaviour
             upgradeButtonLabel.text = Localization.T("Макс. уровень");
             upgradeButton.interactable = false;
         }
+        else if (phaseLocked)
+        {
+            upgradeButtonLabel.text = Localization.T("Улучшение: только между волнами");
+            upgradeButton.interactable = false;
+        }
         else
         {
             upgradeButtonLabel.text = Localization.T("Улучшить: " + upgradeCost + " зол. (U)");
@@ -328,16 +355,19 @@ public class EconomyHUD : MonoBehaviour
         }
         SetButtonTint(upgradeButton, upgradeButton.interactable);
 
-        // Чего не хватает
+        // Чего не хватает (во время волны ремонт и улучшение заблокированы фазой)
         string missing = string.Empty;
-        if (needsRepair && gold < repairCost)
+        if (!phaseLocked)
         {
-            missing = Localization.T("Ремонт: не хватает " + (repairCost - gold) + " зол.");
-        }
-        if (!atMaxLevel && gold < upgradeCost)
-        {
-            string upgradeMissing = Localization.T("Улучшение: не хватает " + (upgradeCost - gold) + " зол.");
-            missing = string.IsNullOrEmpty(missing) ? upgradeMissing : missing + "\n" + upgradeMissing;
+            if (needsRepair && gold < repairCost)
+            {
+                missing = Localization.T("Ремонт: не хватает " + (repairCost - gold) + " зол.");
+            }
+            if (!atMaxLevel && gold < upgradeCost)
+            {
+                string upgradeMissing = Localization.T("Улучшение: не хватает " + (upgradeCost - gold) + " зол.");
+                missing = string.IsNullOrEmpty(missing) ? upgradeMissing : missing + "\n" + upgradeMissing;
+            }
         }
 
         selectedMissingText.text = missing;
@@ -359,16 +389,29 @@ public class EconomyHUD : MonoBehaviour
         if (hintText == null || buildManager == null) return;
 
         bool placing = buildManager.IsPlacing;
-        if (!force && placing == lastPlacing) return;
+        int waveLockedState = IsIntermissionPhase() ? 0 : 1;
+        if (!force && placing == lastPlacing && waveLockedState == lastWaveLockedState) return;
         lastPlacing = placing;
+        lastWaveLockedState = waveLockedState;
 
-        hintText.text = Localization.T(MobileBuild.IsMobile
-            ? (placing
+        if (placing)
+        {
+            hintText.text = Localization.T(MobileBuild.IsMobile
                 ? "Тап по земле — поставить    •    Кнопки — повернуть    •    «ОТМЕНА» — убрать"
-                : "Джойстик — движение    •    Свайп — камера    •    «СТРОИТЬ» — постройки")
-            : (placing
-                ? "ЛКМ — поставить    •    Q / E — повернуть    •    ПКМ / Esc — отмена"
-                : "B — меню построек    •    1–6 — выбор    •    ПКМ — выбрать постройку    •    G — метка"));
+                : "ЛКМ — поставить    •    Q / E — повернуть    •    ПКМ / Esc — отмена");
+        }
+        else if (waveLockedState == 1)
+        {
+            hintText.text = Localization.T(MobileBuild.IsMobile
+                ? "Волна: можно строить только лесопилки и каменоломни"
+                : "Волна: можно строить только лесопилки и каменоломни    •    Ремонт и улучшения — после волны");
+        }
+        else
+        {
+            hintText.text = Localization.T(MobileBuild.IsMobile
+                ? "Джойстик — движение    •    Свайп — камера    •    «СТРОИТЬ» — постройки"
+                : "B — меню построек    •    1–6 — выбор    •    ПКМ — выбрать постройку    •    G — метка");
+        }
     }
 
     private void ShowToast(string message)
@@ -668,6 +711,9 @@ public class EconomyHUD : MonoBehaviour
     public string SelectedMissingTextForTests => selectedMissingText != null ? selectedMissingText.text : string.Empty;
     public bool HasBuildButtonForTests => buildButton != null && buildButton.gameObject.activeInHierarchy;
     public bool HasStorageButtonForTests => storageButton != null;
+    public bool StorageButtonInteractableForTests => storageButton != null && storageButton.interactable;
+    public bool RepairButtonInteractableForTests => repairButton != null && repairButton.interactable;
+    public bool UpgradeButtonInteractableForTests => upgradeButton != null && upgradeButton.interactable;
 
     public void OpenBuildMenuForTests()
     {

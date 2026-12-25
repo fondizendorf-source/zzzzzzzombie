@@ -36,6 +36,11 @@ public static class CombatSelfTestLauncher
     {
         if (!IsRequested()) return;
 
+        if (SessionState.GetFloat(StartKey, 0f) <= 0f)
+        {
+            SessionState.SetFloat(StartKey, (float)EditorApplication.timeSinceStartup);
+        }
+
         EditorApplication.update -= Tick;
         EditorApplication.update += Tick;
     }
@@ -116,21 +121,21 @@ public static class CombatSelfTestLauncher
             return;
         }
 
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-
         float now = (float)EditorApplication.timeSinceStartup;
         float start = SessionState.GetFloat(StartKey, 0f);
+
+        if (start > 0f && now - start > TimeoutSeconds)
+        {
+            Fail("тест не дошёл до Play Mode за " + TimeoutSeconds + " секунд");
+            return;
+        }
+
+        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
 
         if (start <= 0f)
         {
             Begin();
-            return;
-        }
-
-        if (now - start > TimeoutSeconds)
-        {
-            Fail("тест не дошёл до Play Mode за " + TimeoutSeconds + " секунд");
             return;
         }
 

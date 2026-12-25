@@ -136,14 +136,11 @@ public class MobileControls : MonoBehaviour
         SetVisible(cancelButton, placing);
         SetVisible(placingHint != null ? placingHint.rectTransform : null, placing);
 
-        bool canSelectWeapon = !placing && !modal && !GameTime.IsPaused &&
-                               weaponSystem != null && weaponSystem.CanSelectWeapon;
-        SetVisible(weaponButton, canSelectWeapon);
-
-        if (weaponButton != null && weaponButton.gameObject.activeSelf)
-        {
-            RefreshWeaponButtonLabel();
-        }
+        // Прогрессия оружия: ветка выбирается один раз на старте, дальше растут
+        // только тиры (кнопка улучшения в WeaponHUD). Старый выбор базового
+        // оружия из модального окна отключён, чтобы не обходить прогрессию.
+        SetVisible(weaponButton, false);
+        if (weaponModalOpen) CloseWeaponModal();
 
         if (placing != lastPlacing)
         {
@@ -402,7 +399,8 @@ public class MobileControls : MonoBehaviour
 
     private void OpenWeaponModal()
     {
-        if (weaponSystem == null || !weaponSystem.CanSelectWeapon) return;
+        // Выбор базового оружия заменён прогрессией: ветка + тиры.
+        if (weaponSystem == null || !weaponSystem.CanSelectWeapon || WeaponSystem.Active != null) return;
 
         MobileInput.Reset();
         weaponModalOpen = true;

@@ -15,14 +15,21 @@ public static class ProceduralWeaponModels
     private static Material arrowShaftMaterial;
     private static Material fletchingMaterial;
     private static Material trailMaterial;
+    private static Material bronzeMaterial;
+    private static Material ironMaterial;
+    private static Material steelMaterial;
+    private static Material goldMaterial;
     private static readonly Dictionary<Color, Material> emissiveMaterials = new Dictionary<Color, Material>();
 
     // ==========================================================
     // Лук и колчан
     // ==========================================================
 
-    public static GameObject CreateBow()
+    public static GameObject CreateBow(int tier = 1)
     {
+        tier = Mathf.Clamp(tier, 1, 5);
+        Material trim = GetMaterialForTier(tier);
+
         GameObject root = new GameObject("BowModel");
 
         AddPrimitive(root.transform, PrimitiveType.Cylinder, "Grip",
@@ -41,7 +48,7 @@ public static class ProceduralWeaponModels
 
         AddPrimitive(root.transform, PrimitiveType.Sphere, "UpperTip",
             new Vector3(0f, 0.75f, 0.14f), Vector3.one * 0.06f,
-            Quaternion.identity, GetMetalMaterial());
+            Quaternion.identity, trim);
 
         AddPrimitive(root.transform, PrimitiveType.Cylinder, "LowerInnerLimb",
             new Vector3(0f, -0.26f, 0.025f), new Vector3(0.06f, 0.20f, 0.04f),
@@ -53,11 +60,45 @@ public static class ProceduralWeaponModels
 
         AddPrimitive(root.transform, PrimitiveType.Sphere, "LowerTip",
             new Vector3(0f, -0.75f, 0.14f), Vector3.one * 0.06f,
-            Quaternion.identity, GetMetalMaterial());
+            Quaternion.identity, trim);
 
         AddPrimitive(root.transform, PrimitiveType.Cube, "ArrowRest",
             new Vector3(0.07f, 0.10f, 0.10f), new Vector3(0.10f, 0.02f, 0.10f),
-            Quaternion.identity, GetMetalMaterial());
+            Quaternion.identity, trim);
+
+        // Чем выше тир, тем богаче отделка: обмотки рукояти (со 2-го тира),
+        // металлические кольца на плечах и навершия (с 3-го тира).
+        if (tier >= 2)
+        {
+            AddPrimitive(root.transform, PrimitiveType.Cylinder, "GripWrapUpper",
+                new Vector3(0f, 0.07f, 0f), new Vector3(0.095f, 0.025f, 0.085f),
+                Quaternion.identity, trim);
+            AddPrimitive(root.transform, PrimitiveType.Cylinder, "GripWrapLower",
+                new Vector3(0f, -0.07f, 0f), new Vector3(0.095f, 0.025f, 0.085f),
+                Quaternion.identity, trim);
+            AddPrimitive(root.transform, PrimitiveType.Cylinder, "UpperLimbBand",
+                new Vector3(0f, 0.445f, 0.048f), new Vector3(0.068f, 0.022f, 0.05f),
+                Quaternion.Euler(12f, 0f, 0f), trim);
+            AddPrimitive(root.transform, PrimitiveType.Cylinder, "LowerLimbBand",
+                new Vector3(0f, -0.445f, 0.048f), new Vector3(0.068f, 0.022f, 0.05f),
+                Quaternion.Euler(-12f, 0f, 0f), trim);
+        }
+
+        if (tier >= 3)
+        {
+            AddPrimitive(root.transform, PrimitiveType.Sphere, "GripPommelTop",
+                new Vector3(0f, 0.18f, 0f), Vector3.one * 0.08f,
+                Quaternion.identity, trim);
+            AddPrimitive(root.transform, PrimitiveType.Sphere, "GripPommelBottom",
+                new Vector3(0f, -0.18f, 0f), Vector3.one * 0.08f,
+                Quaternion.identity, trim);
+            AddPrimitive(root.transform, PrimitiveType.Sphere, "UpperTipCollar",
+                new Vector3(0f, 0.67f, 0.12f), Vector3.one * 0.065f,
+                Quaternion.identity, trim);
+            AddPrimitive(root.transform, PrimitiveType.Sphere, "LowerTipCollar",
+                new Vector3(0f, -0.67f, 0.12f), Vector3.one * 0.065f,
+                Quaternion.identity, trim);
+        }
 
         // Тетива: три точки, средняя оттянута назад к стрелку.
         GameObject stringObject = new GameObject("BowString");
@@ -69,8 +110,8 @@ public static class ProceduralWeaponModels
         line.SetPosition(0, new Vector3(0f, 0.74f, 0.12f));
         line.SetPosition(1, new Vector3(0f, 0f, -0.025f));
         line.SetPosition(2, new Vector3(0f, -0.74f, 0.12f));
-        line.startWidth = 0.012f;
-        line.endWidth = 0.012f;
+        line.startWidth = 0.010f + 0.002f * tier;
+        line.endWidth = 0.010f + 0.002f * tier;
         line.numCapVertices = 2;
         line.sharedMaterial = GetStringMaterial();
         line.shadowCastingMode = ShadowCastingMode.Off;
@@ -221,6 +262,56 @@ public static class ProceduralWeaponModels
     // ==========================================================
     // Аура баффа
     // ==========================================================
+
+
+    // ==========================================================
+    // \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b\u044b \u043f\u043e \u0442\u0438\u0440\u0430\u043c
+    // ==========================================================
+
+    public static Material GetMaterialForTier(int tier)
+    {
+        switch (Mathf.Clamp(tier, 1, 5))
+        {
+            case 1: return GetWoodMaterial();
+            case 2: return GetBronzeMaterial();
+            case 3: return GetIronMaterial();
+            case 4: return GetSteelMaterial();
+            default: return GetGoldMaterial();
+        }
+    }
+
+    public static Color GetTierMetalColor(int tier)
+    {
+        switch (Mathf.Clamp(tier, 1, 5))
+        {
+            case 1: return new Color(0.55f, 0.42f, 0.30f);
+            case 2: return new Color(0.78f, 0.5f, 0.22f);
+            case 3: return new Color(0.6f, 0.62f, 0.66f);
+            case 4: return new Color(0.75f, 0.78f, 0.85f);
+            default: return new Color(0.95f, 0.8f, 0.3f);
+        }
+    }
+
+    private static Material GetBronzeMaterial()
+    {
+        if (bronzeMaterial == null) bronzeMaterial = CreateLitMaterial("ProceduralBronze", new Color(0.78f, 0.5f, 0.22f), 0.5f, 0.4f);
+        return bronzeMaterial;
+    }
+    private static Material GetIronMaterial()
+    {
+        if (ironMaterial == null) ironMaterial = CreateLitMaterial("ProceduralIron", new Color(0.6f, 0.62f, 0.66f), 0.6f, 0.7f);
+        return ironMaterial;
+    }
+    private static Material GetSteelMaterial()
+    {
+        if (steelMaterial == null) steelMaterial = CreateLitMaterial("ProceduralSteel", new Color(0.75f, 0.78f, 0.85f), 0.7f, 0.8f);
+        return steelMaterial;
+    }
+    private static Material GetGoldMaterial()
+    {
+        if (goldMaterial == null) goldMaterial = CreateLitMaterial("ProceduralGold", new Color(0.95f, 0.8f, 0.3f), 0.5f, 0.9f);
+        return goldMaterial;
+    }
 
     public static GameObject CreateAura(Color color)
     {
@@ -376,6 +467,66 @@ public static class ProceduralWeaponModels
     // Примитивы
     // ==========================================================
 
+
+    public static GameObject CreateStick(int tier)
+    {
+        float s = 1f + 0.07f * (tier - 1);
+        GameObject root = new GameObject("StickModel");
+        AddPrimitive(root.transform, PrimitiveType.Cylinder, "Shaft",
+            new Vector3(0f, 0.35f * s, 0f), new Vector3(0.06f * s, 0.45f * s, 0.06f * s),
+            Quaternion.identity, GetWoodMaterial());
+        AddPrimitive(root.transform, PrimitiveType.Sphere, "Tip",
+            new Vector3(0f, 0.82f * s, 0f), Vector3.one * (0.07f * s),
+            Quaternion.identity, GetMaterialForTier(tier));
+        return root;
+    }
+
+    public static GameObject CreateClub(int tier)
+    {
+        float s = 1f + 0.07f * (tier - 1);
+        Material head = GetMaterialForTier(tier);
+        GameObject root = new GameObject("ClubModel");
+        AddPrimitive(root.transform, PrimitiveType.Cylinder, "Handle",
+            new Vector3(0f, 0.20f * s, 0f), new Vector3(0.07f * s, 0.28f * s, 0.07f * s),
+            Quaternion.identity, GetDarkWoodMaterial());
+        AddPrimitive(root.transform, PrimitiveType.Cylinder, "Head",
+            new Vector3(0f, 0.62f * s, 0f), new Vector3(0.16f * s, 0.30f * s, 0.16f * s),
+            Quaternion.identity, head);
+        AddPrimitive(root.transform, PrimitiveType.Sphere, "Cap",
+            new Vector3(0f, 0.95f * s, 0f), new Vector3(0.18f * s, 0.18f * s, 0.18f * s),
+            Quaternion.identity, head);
+        return root;
+    }
+
+    public static GameObject CreateSharpStick(int tier)
+    {
+        float s = 1f + 0.07f * (tier - 1);
+        GameObject root = new GameObject("SharpStickModel");
+        AddPrimitive(root.transform, PrimitiveType.Cylinder, "Shaft",
+            new Vector3(0f, 0.45f * s, 0f), new Vector3(0.05f * s, 0.55f * s, 0.05f * s),
+            Quaternion.identity, GetWoodMaterial());
+        AddPrimitive(root.transform, PrimitiveType.Cube, "Point",
+            new Vector3(0f, 1.05f * s, 0f), new Vector3(0.03f * s, 0.25f * s, 0.03f * s),
+            Quaternion.Euler(0f, 0f, 45f), GetMaterialForTier(tier));
+        return root;
+    }
+
+    public static GameObject CreateSimpleKnife(int tier)
+    {
+        float s = 1f + 0.07f * (tier - 1);
+        Material blade = GetMaterialForTier(tier);
+        GameObject root = new GameObject("KnifeModel");
+        AddPrimitive(root.transform, PrimitiveType.Cylinder, "Handle",
+            new Vector3(0f, 0.08f * s, 0f), new Vector3(0.05f * s, 0.12f * s, 0.05f * s),
+            Quaternion.identity, GetDarkWoodMaterial());
+        AddPrimitive(root.transform, PrimitiveType.Cube, "Guard",
+            new Vector3(0f, 0.20f * s, 0f), new Vector3(0.12f * s, 0.02f * s, 0.06f * s),
+            Quaternion.identity, blade);
+        AddPrimitive(root.transform, PrimitiveType.Cube, "Blade",
+            new Vector3(0f, 0.42f * s, 0f), new Vector3(0.05f * s, 0.35f * s, 0.015f * s),
+            Quaternion.identity, blade);
+        return root;
+    }
     private static GameObject AddPrimitive(Transform parent, PrimitiveType type, string name,
         Vector3 localPosition, Vector3 localScale, Quaternion localRotation, Material material)
     {

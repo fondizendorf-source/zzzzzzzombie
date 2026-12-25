@@ -27,7 +27,7 @@ public class BuildManager : MonoBehaviour
 
     public const int BuildingTypeCount = 6;
 
-    [Header("Префабы построек")]
+    [Header("\u041F\u0440\u0435\u0444\u0430\u0431\u044B \u043F\u043E\u0441\u0442\u0440\u043E\u0435\u043A")]
     [SerializeField] private GameObject woodenTowerPrefab;
     [SerializeField] private GameObject stoneBarricadePrefab;
     [SerializeField] private GameObject ballistaPrefab;
@@ -35,16 +35,16 @@ public class BuildManager : MonoBehaviour
     [SerializeField] private GameObject sawmillPrefab;
     [SerializeField] private GameObject quarryPrefab;
 
-    [Header("Настройки строительства")]
-    [Tooltip("Клавиша отмены/входа в режим строительства")]
+    [Header("\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0441\u0442\u0440\u043E\u0438\u0442\u0435\u043B\u044C\u0441\u0442\u0432\u0430")]
+    [Tooltip("\u041A\u043B\u0430\u0432\u0438\u0448\u0430 \u043E\u0442\u043C\u0435\u043D\u044B/\u0432\u0445\u043E\u0434\u0430 \u0432 \u0440\u0435\u0436\u0438\u043C \u0441\u0442\u0440\u043E\u0438\u0442\u0435\u043B\u044C\u0441\u0442\u0432\u0430")]
     [SerializeField] private KeyCode buildKey = KeyCode.B;
-    [Tooltip("Шаг поворота постройки по Q/E")]
+    [Tooltip("\u0428\u0430\u0433 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0430 \u043F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043F\u043E Q/E")]
     [SerializeField] private float rotationStep = 45f;
-    [Tooltip("Максимальная дистанция луча от камеры до земли")]
+    [Tooltip("\u041C\u0430\u043A\u0441\u0438\u043C\u0430\u043B\u044C\u043D\u0430\u044F \u0434\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F \u043B\u0443\u0447\u0430 \u043E\u0442 \u043A\u0430\u043C\u0435\u0440\u044B \u0434\u043E \u0437\u0435\u043C\u043B\u0438")]
     [SerializeField] private float maxRayDistance = 500f;
-    [Tooltip("Минимальное расстояние от игрока до постройки")]
+    [Tooltip("\u041C\u0438\u043D\u0438\u043C\u0430\u043B\u044C\u043D\u043E\u0435 \u0440\u0430\u0441\u0441\u0442\u043E\u044F\u043D\u0438\u0435 \u043E\u0442 \u0438\u0433\u0440\u043E\u043A\u0430 \u0434\u043E \u043F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0438")]
     [SerializeField] private float minDistanceToPlayer = 1.2f;
-    [Tooltip("Запас над крышей, чтобы постройку нельзя было поставить на другое здание")]
+    [Tooltip("\u0417\u0430\u043F\u0430\u0441 \u043D\u0430\u0434 \u043A\u0440\u044B\u0448\u0435\u0439, \u0447\u0442\u043E\u0431\u044B \u043F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0443 \u043D\u0435\u043B\u044C\u0437\u044F \u0431\u044B\u043B\u043E \u043F\u043E\u0441\u0442\u0430\u0432\u0438\u0442\u044C \u043D\u0430 \u0434\u0440\u0443\u0433\u043E\u0435 \u0437\u0434\u0430\u043D\u0438\u0435")]
     [SerializeField] private float roofClearance = 0.75f;
 
     private BuildingType currentType = BuildingType.WoodenTower;
@@ -147,6 +147,7 @@ public class BuildManager : MonoBehaviour
     private void Update()
     {
         if (GameTime.IsPaused) return;
+        if (WeaponSystem.IsAnyBranchChoicePending) return;
 
         if (BuildRadialMenu.IsOpen || BuildRadialMenu.ClosedThisFrame) return;
 
@@ -296,7 +297,7 @@ public class BuildManager : MonoBehaviour
         var buildings = BuildingHealth.ActiveBuildings;
         if (buildings.Count == 0)
         {
-            SetStatus("Нет построек");
+            SetStatus("\u041D\u0435\u0442 \u043F\u043E\u0441\u0442\u0440\u043E\u0435\u043A");
             return;
         }
 
@@ -316,64 +317,70 @@ public class BuildManager : MonoBehaviour
 
     public bool TryRepairSelected()
     {
+        if (ServiceLockedByWave()) return false;
+
         if (selectedBuilding == null)
         {
-            Fail("Постройка не выбрана");
+            Fail("\u041F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043D\u0435 \u0432\u044B\u0431\u0440\u0430\u043D\u0430");
             return false;
         }
 
         if (!selectedBuilding.NeedsRepair)
         {
-            SetStatus("Постройка не повреждена");
+            SetStatus("\u041F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043D\u0435 \u043F\u043E\u0432\u0440\u0435\u0436\u0434\u0435\u043D\u0430");
             return false;
         }
 
         if (selectedBuilding.TryRepair(out string failure))
         {
-            SetStatus("Отремонтировано: " + selectedBuilding.DisplayName);
+            SetStatus("\u041E\u0442\u0440\u0435\u043C\u043E\u043D\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u043E: " + selectedBuilding.DisplayName);
             return true;
         }
 
-        Fail(failure ?? "Не удалось отремонтировать");
+        Fail(failure ?? "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u0440\u0435\u043C\u043E\u043D\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C");
         return false;
     }
 
     public bool TryUpgradeSelected()
     {
+        if (ServiceLockedByWave()) return false;
+
         if (selectedBuilding == null)
         {
-            Fail("Постройка не выбрана");
+            Fail("\u041F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043D\u0435 \u0432\u044B\u0431\u0440\u0430\u043D\u0430");
             return false;
         }
 
         if (selectedBuilding.Level >= selectedBuilding.MaxLevel)
         {
-            Fail("Максимальный уровень");
+            Fail("\u041C\u0430\u043A\u0441\u0438\u043C\u0430\u043B\u044C\u043D\u044B\u0439 \u0443\u0440\u043E\u0432\u0435\u043D\u044C");
             return false;
         }
 
         if (selectedBuilding.TryUpgrade(out string failure))
         {
-            SetStatus("Улучшено: " + selectedBuilding.DisplayName + " (ур. " + selectedBuilding.Level + ")");
+            SetStatus("\u0423\u043B\u0443\u0447\u0448\u0435\u043D\u043E: " + selectedBuilding.DisplayName + " (\u0443\u0440. " + selectedBuilding.Level + ")");
             return true;
         }
 
-        Fail(failure ?? "Не удалось улучшить");
+        Fail(failure ?? "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0443\u043B\u0443\u0447\u0448\u0438\u0442\u044C");
         return false;
     }
 
     public bool TryUpgradeStorage()
     {
+        if (ServiceLockedByWave()) return false;
+
         EconomyManager economy = EconomyManager.Instance;
         if (economy == null) return false;
 
         if (economy.TryUpgradeStorage(out string failure))
         {
-            SetStatus("Склад улучшен: ур. " + economy.StorageTier);
+            SetStatus("\u0421\u043A\u043B\u0430\u0434 \u0443\u043B\u0443\u0447\u0448\u0435\u043D: \u0443\u0440. " + economy.StorageTier);
             return true;
         }
 
-        Fail(failure ?? "Не удалось улучшить склад");
+        Fail(failure ?? "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0443\u043B\u0443\u0447\u0448\u0438\u0442\u044C \u0441\u043A\u043B\u0430\u0434");
         return false;
     }
 
@@ -381,14 +388,42 @@ public class BuildManager : MonoBehaviour
     // Режим расстановки
     // ==========================================================
 
+    private const string WavePlacementDenied = "Во время волны можно поставить только лесопилку или каменоломню";
+    private const string WaveServiceDenied = "Во время волны нельзя ремонтировать и улучшать постройки, а также улучшать склад";
+
+    private bool IsWaveActive()
+    {
+        WaveManager wm = WaveManager.Instance;
+        return wm != null && (wm.CurrentPhase == WaveManager.Phase.Spawning || wm.CurrentPhase == WaveManager.Phase.Fighting);
+    }
+
+    private bool ServiceLockedByWave()
+    {
+        if (!IsWaveActive()) return false;
+        Fail(WaveServiceDenied);
+        return true;
+    }
+
+    private bool CanPlaceDuringCurrentPhase(BuildingType type)
+    {
+        if (!IsWaveActive()) return true;
+        return type == BuildingType.Sawmill || type == BuildingType.Quarry;
+    }
+
     public void BeginPlacement(BuildingType type)
     {
+        if (!CanPlaceDuringCurrentPhase(type))
+        {
+            Fail(WavePlacementDenied);
+            return;
+        }
+
         currentType = type;
 
         GameObject prefab = GetPrefab(type);
         if (prefab == null)
         {
-            Fail("Префаб постройки не назначен: " + GetDisplayName(type));
+            Fail("\u041F\u0440\u0435\u0444\u0430\u0431 \u043F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043D\u0435 \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D: " + GetDisplayName(type));
             return;
         }
 
@@ -460,7 +495,7 @@ public class BuildManager : MonoBehaviour
         {
             ghost.SetActive(false);
             ghostValid = false;
-            ghostReason = MobileBuild.IsMobile ? "Нажми на землю" : "Наведите курсор на землю";
+            ghostReason = MobileBuild.IsMobile ? "\u041D\u0430\u0436\u043C\u0438 \u043D\u0430 \u0437\u0435\u043C\u043B\u044E" : "\u041D\u0430\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0443\u0440\u0441\u043E\u0440 \u043D\u0430 \u0437\u0435\u043C\u043B\u044E";
             return;
         }
 
@@ -474,7 +509,7 @@ public class BuildManager : MonoBehaviour
         ghostAreaFree = IsPositionFree(ghostBounds, ghostPosition);
         ghostZoneOk = IsZoneValid(currentType, ghostPosition);
         ghostAffordable = CanAfford(currentType);
-        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable;
+        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable && CanPlaceDuringCurrentPhase(currentType);
         ghostReason = GetPlacementFailureReason(ghostBounds, ghostPosition);
 
         ApplyGhostMaterial(ghostValid ? ghostOkMaterial : ghostBadMaterial);
@@ -547,25 +582,32 @@ public class BuildManager : MonoBehaviour
     private string GetZoneFailureMessage(BuildingType type)
     {
         GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
-        if (entry.requiresForestZone) return "Лесопилку можно строить только в лесной зоне";
-        if (entry.requiresRockyZone) return "Каменоломню можно строить только в скальной зоне";
+        if (entry.requiresForestZone) return "\u041B\u0435\u0441\u043E\u043F\u0438\u043B\u043A\u0443 \u043C\u043E\u0436\u043D\u043E \u0441\u0442\u0440\u043E\u0438\u0442\u044C \u0442\u043E\u043B\u044C\u043A\u043E \u0432 \u043B\u0435\u0441\u043D\u043E\u0439 \u0437\u043E\u043D\u0435";
+        if (entry.requiresRockyZone) return "\u041A\u0430\u043C\u0435\u043D\u043E\u043B\u043E\u043C\u043D\u044E \u043C\u043E\u0436\u043D\u043E \u0441\u0442\u0440\u043E\u0438\u0442\u044C \u0442\u043E\u043B\u044C\u043A\u043E \u0432 \u0441\u043A\u0430\u043B\u044C\u043D\u043E\u0439 \u0437\u043E\u043D\u0435";
         return null;
     }
 
     /// <summary>Причина, по которой нельзя поставить постройку в точке (null — можно).</summary>
     public string GetPlacementFailureReason(Bounds bounds, Vector3 position)
     {
+        if (!CanPlaceDuringCurrentPhase(currentType)) return WavePlacementDenied;
         if (!IsZoneValid(currentType, position)) return GetZoneFailureMessage(currentType);
-        if (!IsPositionFree(bounds, position)) return "Здесь уже что-то стоит";
-        if (!CanAfford(currentType)) return "Не хватает ресурсов: " + GetMissingResourcesText(currentType);
+        if (!IsPositionFree(bounds, position)) return "\u0417\u0434\u0435\u0441\u044C \u0443\u0436\u0435 \u0447\u0442\u043E-\u0442\u043E \u0441\u0442\u043E\u0438\u0442";
+        if (!CanAfford(currentType)) return "\u041D\u0435 \u0445\u0432\u0430\u0442\u0430\u0435\u0442 \u0440\u0435\u0441\u0443\u0440\u0441\u043E\u0432: " + GetMissingResourcesText(currentType);
         return null;
     }
 
     private void TryPlaceAtGhost()
     {
+        if (!CanPlaceDuringCurrentPhase(currentType))
+        {
+            Fail(WavePlacementDenied);
+            return;
+        }
+
         if (ghost == null || !ghost.activeSelf)
         {
-            Fail(MobileBuild.IsMobile ? "Нажми на землю" : "Наведите курсор на землю");
+            Fail(MobileBuild.IsMobile ? "\u041D\u0430\u0436\u043C\u0438 \u043D\u0430 \u0437\u0435\u043C\u043B\u044E" : "\u041D\u0430\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0443\u0440\u0441\u043E\u0440 \u043D\u0430 \u0437\u0435\u043C\u043B\u044E");
             return;
         }
 
@@ -577,13 +619,13 @@ public class BuildManager : MonoBehaviour
 
         if (!CanAfford(currentType))
         {
-            Fail("Не хватает ресурсов: " + GetMissingResourcesText(currentType));
+            Fail("\u041D\u0435 \u0445\u0432\u0430\u0442\u0430\u0435\u0442 \u0440\u0435\u0441\u0443\u0440\u0441\u043E\u0432: " + GetMissingResourcesText(currentType));
             return;
         }
 
         if (!IsPositionFree(ghostBounds, ghostPosition))
         {
-            Fail("Здесь уже что-то стоит");
+            Fail("\u0417\u0434\u0435\u0441\u044C \u0443\u0436\u0435 \u0447\u0442\u043E-\u0442\u043E \u0441\u0442\u043E\u0438\u0442");
             return;
         }
 
@@ -599,7 +641,7 @@ public class BuildManager : MonoBehaviour
         GameObject prefab = GetPrefab(type);
         if (prefab == null)
         {
-            Fail("Префаб постройки не назначен: " + GetDisplayName(type));
+            Fail("\u041F\u0440\u0435\u0444\u0430\u0431 \u043F\u043E\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043D\u0435 \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D: " + GetDisplayName(type));
             return null;
         }
 
@@ -607,7 +649,7 @@ public class BuildManager : MonoBehaviour
         EconomyManager economy = EconomyManager.Instance;
         if (economy == null || !economy.Spend(entry.costGold, entry.costWood, entry.costStone))
         {
-            Fail("Не хватает ресурсов: " + GetMissingResourcesText(type));
+            Fail("\u041D\u0435 \u0445\u0432\u0430\u0442\u0430\u0435\u0442 \u0440\u0435\u0441\u0443\u0440\u0441\u043E\u0432: " + GetMissingResourcesText(type));
             return null;
         }
 
@@ -627,10 +669,10 @@ public class BuildManager : MonoBehaviour
             Bounds = CalculateBounds(newBuilding)
         });
 
-        Debug.Log($"[BuildManager] Построено: {GetDisplayName(type)} за {GetCostText(type)}");
+        Debug.Log($"[BuildManager] \u041F\u043E\u0441\u0442\u0440\u043E\u0435\u043D\u043E: {GetDisplayName(type)} \u0437\u0430 {GetCostText(type)}");
         GameAudio.PlayBuild();
         BuildingPlaced?.Invoke(newBuilding);
-        SetStatus("Построено: " + GetDisplayName(type));
+        SetStatus("\u041F\u043E\u0441\u0442\u0440\u043E\u0435\u043D\u043E: " + GetDisplayName(type));
         return newBuilding;
     }
 
@@ -657,9 +699,9 @@ public class BuildManager : MonoBehaviour
     {
         GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
         List<string> parts = new List<string>(3);
-        if (entry.costGold > 0) parts.Add(entry.costGold + " зол.");
-        if (entry.costWood > 0) parts.Add(entry.costWood + " дер.");
-        if (entry.costStone > 0) parts.Add(entry.costStone + " кам.");
+        if (entry.costGold > 0) parts.Add(entry.costGold + " \u0437\u043E\u043B.");
+        if (entry.costWood > 0) parts.Add(entry.costWood + " \u0434\u0435\u0440.");
+        if (entry.costStone > 0) parts.Add(entry.costStone + " \u043A\u0430\u043C.");
         return string.Join(" + ", parts);
     }
 
@@ -674,9 +716,9 @@ public class BuildManager : MonoBehaviour
         int missingGold = Mathf.Max(0, entry.costGold - e.Gold);
         int missingWood = Mathf.Max(0, entry.costWood - e.Wood);
         int missingStone = Mathf.Max(0, entry.costStone - e.Stone);
-        if (missingGold > 0) parts.Add(missingGold + " зол.");
-        if (missingWood > 0) parts.Add(missingWood + " дер.");
-        if (missingStone > 0) parts.Add(missingStone + " кам.");
+        if (missingGold > 0) parts.Add(missingGold + " \u0437\u043E\u043B.");
+        if (missingWood > 0) parts.Add(missingWood + " \u0434\u0435\u0440.");
+        if (missingStone > 0) parts.Add(missingStone + " \u043A\u0430\u043C.");
         return string.Join(" + ", parts);
     }
 
@@ -800,8 +842,8 @@ public class BuildManager : MonoBehaviour
     {
         switch (type)
         {
-            case BuildingType.Sawmill: return "дерево";
-            case BuildingType.Quarry: return "камень";
+            case BuildingType.Sawmill: return "\u0434\u0435\u0440\u0435\u0432\u043E";
+            case BuildingType.Quarry: return "\u043A\u0430\u043C\u0435\u043D\u044C";
             default: return "";
         }
     }
@@ -809,8 +851,8 @@ public class BuildManager : MonoBehaviour
     public string GetZoneRequirementText(BuildingType type)
     {
         GameBalanceConfig.BuildingBalance entry = Config.GetBuilding(type);
-        if (entry.requiresForestZone) return "Только в лесной зоне";
-        if (entry.requiresRockyZone) return "Только в скальной зоне";
+        if (entry.requiresForestZone) return "\u0422\u043E\u043B\u044C\u043A\u043E \u0432 \u043B\u0435\u0441\u043D\u043E\u0439 \u0437\u043E\u043D\u0435";
+        if (entry.requiresRockyZone) return "\u0422\u043E\u043B\u044C\u043A\u043E \u0432 \u0441\u043A\u0430\u043B\u044C\u043D\u043E\u0439 \u0437\u043E\u043D\u0435";
         return string.Empty;
     }
 
@@ -926,7 +968,7 @@ public class BuildManager : MonoBehaviour
         if (ghost == null)
         {
             ghostValid = false;
-            ghostReason = "Призрак не создан";
+            ghostReason = "\u041F\u0440\u0438\u0437\u0440\u0430\u043A \u043D\u0435 \u0441\u043E\u0437\u0434\u0430\u043D";
             reason = ghostReason;
             return false;
         }
@@ -940,7 +982,7 @@ public class BuildManager : MonoBehaviour
         ghostAreaFree = IsPositionFree(ghostBounds, ghostPosition);
         ghostZoneOk = IsZoneValid(currentType, ghostPosition);
         ghostAffordable = CanAfford(currentType);
-        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable;
+        ghostValid = ghostAreaFree && ghostZoneOk && ghostAffordable && CanPlaceDuringCurrentPhase(currentType);
         reason = GetPlacementFailureReason(ghostBounds, ghostPosition) ?? string.Empty;
         ghostReason = reason;
         EnsureGhostMaterials();
@@ -956,7 +998,7 @@ public class BuildManager : MonoBehaviour
         failure = null;
         if (ghost == null)
         {
-            failure = "Призрак не создан";
+            failure = "\u041F\u0440\u0438\u0437\u0440\u0430\u043A \u043D\u0435 \u0441\u043E\u0437\u0434\u0430\u043D";
             return null;
         }
 
@@ -964,6 +1006,12 @@ public class BuildManager : MonoBehaviour
         ghost.transform.position = ghostPosition;
         ghost.transform.rotation = Quaternion.Euler(0f, ghostYaw, 0f);
         ghostBounds = CalculateBounds(ghost);
+
+        if (!CanPlaceDuringCurrentPhase(currentType))
+        {
+            failure = WavePlacementDenied;
+            return null;
+        }
 
         if (!IsZoneValid(currentType, ghostPosition))
         {
@@ -973,18 +1021,18 @@ public class BuildManager : MonoBehaviour
 
         if (!CanAfford(currentType))
         {
-            failure = "Не хватает ресурсов: " + GetMissingResourcesText(currentType);
+            failure = "\u041D\u0435 \u0445\u0432\u0430\u0442\u0430\u0435\u0442 \u0440\u0435\u0441\u0443\u0440\u0441\u043E\u0432: " + GetMissingResourcesText(currentType);
             return null;
         }
 
         if (!IsPositionFree(ghostBounds, ghostPosition))
         {
-            failure = "Здесь уже что-то стоит";
+            failure = "\u0417\u0434\u0435\u0441\u044C \u0443\u0436\u0435 \u0447\u0442\u043E-\u0442\u043E \u0441\u0442\u043E\u0438\u0442";
             return null;
         }
 
         GameObject placed = PlaceBuilding(currentType, ghostPosition, Quaternion.Euler(0f, ghostYaw, 0f));
-        if (placed == null) failure = "Не удалось построить";
+        if (placed == null) failure = "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0441\u0442\u0440\u043E\u0438\u0442\u044C";
         return placed;
     }
 
