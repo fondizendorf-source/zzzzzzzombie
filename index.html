@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes">
+  <meta name="theme-color" content="#10131a">
+  <title>ZombieWaves</title>
+
+  <!-- Yandex Games SDK. On Yandex hosting the SDK is served from /sdk.js.
+       The Unity bridge also retries the relative sdk.js if this tag fails. -->
+  <script src="/sdk.js"></script>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #231F20;
+      overscroll-behavior: none;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+    }
+
+    #unity-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #231F20;
+      touch-action: none;
+    }
+
+    #unity-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      background: #231F20;
+      touch-action: none;
+    }
+
+    #loading-cover {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+      background: radial-gradient(circle at 50% 40%, #1d2433 0%, #0b0e14 70%);
+      color: #e8edf6;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    .loading-title {
+      font-size: clamp(28px, 5vw, 56px);
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-align: center;
+      text-transform: uppercase;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+    }
+
+    .loading-subtitle {
+      margin-top: -14px;
+      font-size: 14px;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: #8e9bb0;
+    }
+
+    .progress-empty {
+      width: min(420px, 70vw);
+      height: 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .progress-full {
+      width: 0%;
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #4f9f64, #9fdc78);
+      transition: width 0.15s ease-out;
+    }
+
+    .loading-hint {
+      font-size: 13px;
+      color: #6e7a8d;
+    }
+
+    .loading-error {
+      max-width: min(680px, 84vw);
+      padding: 0 20px;
+      text-align: center;
+      font-size: 15px;
+      line-height: 1.5;
+      color: #ff9b8f;
+    }
+
+    @media (max-width: 640px) {
+      .loading-title { letter-spacing: 0.08em; }
+      .loading-hint { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="unity-container">
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+  </div>
+
+  <div id="loading-cover">
+    <div class="loading-title">ZombieWaves</div>
+    <div class="loading-subtitle" id="loading-subtitle">Zombie survival</div>
+    <div class="progress-empty"><div class="progress-full" id="progress-full"></div></div>
+    <div class="loading-hint" id="loading-hint">Loading game…</div>
+    <div class="loading-error" id="loading-error" style="display:none;"></div>
+  </div>
+
+  <noscript id="noscript-text">Enable JavaScript to start the game.</noscript>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var canvas = document.querySelector("#unity-canvas");
+      var loadingCover = document.querySelector("#loading-cover");
+      var progressFull = document.querySelector("#progress-full");
+      var loadingError = document.querySelector("#loading-error");
+
+      // The game declares RU and EN. Before the SDK is ready, pick the loading
+      // text from the browser language; unsupported languages fall back to EN.
+      // ?lang=en also switches the loading screen for local checks.
+      var urlLang = /[?&]lang=([^&#]*)/i.exec(window.location.search);
+      var browserLang = (urlLang
+        ? decodeURIComponent(urlLang[1])
+        : (navigator.languages && navigator.languages[0]) || navigator.language || "ru").toLowerCase();
+      var isRu = browserLang.indexOf("ru") === 0;
+      var ui = isRu
+        ? {
+            subtitle: "Выживание среди зомби",
+            loading: "Загрузка игры…",
+            loadError: "Не удалось загрузить игру. Обновите страницу. ",
+            loaderMissing: "Загрузчик не найден.",
+            noScript: "Для запуска игры включите JavaScript."
+          }
+        : {
+            subtitle: "Zombie survival",
+            loading: "Loading game…",
+            loadError: "The game failed to load. Refresh the page. ",
+            loaderMissing: "The loader was not found.",
+            noScript: "Enable JavaScript to start the game."
+          };
+
+      document.documentElement.lang = isRu ? "ru" : "en";
+      var subtitleNode = document.querySelector("#loading-subtitle");
+      var hintNode = document.querySelector("#loading-hint");
+      var noScriptNode = document.querySelector("#noscript-text");
+      if (subtitleNode) subtitleNode.textContent = ui.subtitle;
+      if (hintNode) hintNode.textContent = ui.loading;
+      if (noScriptNode) noScriptNode.textContent = ui.noScript;
+
+      document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+      // Focus the canvas after a user gesture so keyboard and pointer lock work
+      // inside the Yandex iframe. Do not steal focus from text inputs.
+      function focusCanvas() {
+        var active = document.activeElement;
+        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
+        if (canvas) canvas.focus({ preventScroll: true });
+      }
+
+      window.addEventListener("pointerdown", focusCanvas, { passive: true });
+      window.addEventListener("resize", focusCanvas);
+      document.addEventListener("fullscreenchange", focusCanvas);
+
+      // Pointer lock in Chrome may expose an unadjusted movement mode. The
+      // wrapper keeps mouse look stable; failures fall back to the default
+      // mode. Every rejection is swallowed: inside an iframe pointer lock can
+      // be unavailable, and an unhandled rejection crashes the Unity loader
+      // with an error dialog instead of simply leaving the cursor free.
+      var originalRequestPointerLock = Element.prototype.requestPointerLock;
+      if (originalRequestPointerLock) {
+        Element.prototype.requestPointerLock = function () {
+          var element = this;
+          var args = Array.prototype.slice.call(arguments);
+          if (args.length === 0) args.push({ unadjustedMovement: true });
+
+          function retryDefault() {
+            try {
+              var retry = originalRequestPointerLock.apply(element, []);
+              if (retry && retry.catch) retry.catch(function () { });
+            } catch (ignored) {
+            }
+          }
+
+          var result;
+          try {
+            result = originalRequestPointerLock.apply(element, args);
+          } catch (ignored) {
+            retryDefault();
+            return undefined;
+          }
+
+          if (result && result.catch) {
+            result.catch(function () {
+              retryDefault();
+            }).catch(function () { });
+          }
+          return result;
+        };
+      }
+
+      // Safety net for pointer-lock calls made through a cached native
+      // reference (Unity/Emscripten may keep one). Only pointer-lock errors
+      // are suppressed; real unhandled errors still reach the loader.
+      window.addEventListener("unhandledrejection", function (event) {
+        var reason = event.reason;
+        if (!reason) return;
+        var message = String(reason.message || reason);
+        var lower = message.toLowerCase();
+        if (lower.indexOf("pointer lock") < 0) return;
+        var name = reason.name || "";
+        if (name === "SecurityError" ||
+            name === "WrongDocumentError" ||
+            name === "NotAllowedError") {
+          event.preventDefault();
+        }
+      });
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/be72c638bc9630f7768ec17892c302df.loader.js";
+      var config = {
+        dataUrl: buildUrl + "/4ac7769af83efb081c3689730600687b.data",
+        frameworkUrl: buildUrl + "/f883e277fdb99c0054669b735ef3857c.framework.js",
+        codeUrl: buildUrl + "/32e438bc131885388d15a744ad34dd34.wasm",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "ZombieWaves",
+        productName: "ZombieWaves",
+        productVersion: "0.1.0"
+      };
+
+      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+        config.devicePixelRatio = 1;
+      }
+
+      function showError(message) {
+        if (progressFull) progressFull.style.width = "100%";
+        if (loadingError) {
+          loadingError.style.display = "";
+          loadingError.textContent = ui.loadError + (message || "");
+        }
+      }
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (progress) {
+          if (progressFull) progressFull.style.width = Math.round(progress * 100) + "%";
+        }).then(function (unityInstance) {
+          window.unityInstance = unityInstance;
+          if (loadingCover) loadingCover.style.display = "none";
+          focusCanvas();
+        }).catch(function (message) {
+          console.error("[ZombieGame] Unity load failed:", message);
+          showError(message);
+        });
+      };
+      script.onerror = function () {
+        console.error("[ZombieGame] Unity loader failed:", loaderUrl);
+        showError(ui.loaderMissing);
+      };
+
+      document.body.appendChild(script);
+    }());
+  </script>
+</body>
+</html>
