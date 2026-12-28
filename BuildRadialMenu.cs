@@ -748,6 +748,14 @@ public class BuildRadialMenu : MonoBehaviour
         if (centerTitle != null) centerTitle.fontSize = 19;
         if (centerResources != null) centerResources.fontSize = 14;
         if (closeLabel != null) closeLabel.fontSize = 16;
+
+        mobileMessageText = CreateText(root.transform, "MobileMessage", "", 22,
+            new Color(1f, 0.82f, 0.35f, 1f), TextAnchor.MiddleCenter);
+        mobileMessageText.fontStyle = FontStyle.Bold;
+        mobileMessageText.horizontalOverflow = HorizontalWrapMode.Overflow;
+        mobileMessageText.raycastTarget = false;
+        Place(mobileMessageText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(1500f, 42f), new Vector2(0f, 68f));
     }
 
     private void BuildMobileGrid()
