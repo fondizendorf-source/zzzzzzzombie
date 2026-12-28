@@ -509,13 +509,16 @@ public class BuildRadialMenu : MonoBehaviour
                 sectorPhase[i].color = lockedByPhase ? UnaffordableCost : AffordableCost;
             }
 
+            Color stateColor = selected
+                ? SelectedSector
+                : lockedByPhase ? UnaffordableSector
+                : affordable ? AffordableSector : UnaffordableSector;
+
+            if (sectorGraphics != null && sectorGraphics[i] != null)
+                sectorGraphics[i].SetBaseColor(stateColor);
+
             if (mobileCardBackgrounds != null && mobileCardBackgrounds[i] != null)
-            {
-                mobileCardBackgrounds[i].color = selected
-                    ? SelectedSector
-                    : lockedByPhase ? UnaffordableSector
-                    : affordable ? AffordableSector : UnaffordableSector;
-            }
+                mobileCardBackgrounds[i].color = stateColor;
         }
 
         string storageLine = economy == null
@@ -745,7 +748,6 @@ public class BuildRadialMenu : MonoBehaviour
         if (centerTitle != null) centerTitle.fontSize = 19;
         if (centerResources != null) centerResources.fontSize = 14;
         if (closeLabel != null) closeLabel.fontSize = 16;
-        BuildHint();
     }
 
     private void BuildMobileGrid()
