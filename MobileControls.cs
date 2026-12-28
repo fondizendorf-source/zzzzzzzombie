@@ -58,6 +58,7 @@ public class MobileControls : MonoBehaviour
     private Text buildButtonLabel;
     private RectTransform rotateLeftButton;
     private RectTransform rotateRightButton;
+    private RectTransform confirmPlacementButton;
     private RectTransform cancelButton;
     private Text placingHint;
     private RectTransform markButton;
@@ -166,6 +167,7 @@ public class MobileControls : MonoBehaviour
         SetVisible(weaponButton, !branchPending && !placing && !modal);
         SetVisible(rotateLeftButton, placing);
         SetVisible(rotateRightButton, placing);
+        SetVisible(confirmPlacementButton, placing);
         SetVisible(cancelButton, placing);
         SetVisible(placingHint != null ? placingHint.rectTransform : null, placing);
 
@@ -339,7 +341,7 @@ public class MobileControls : MonoBehaviour
         placingHint = CreateText(parent, "PlacingHint", "Тап по земле — поставить",
             32, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
         Place(placingHint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(1300f, 64f), new Vector2(0f, 168f));
+            new Vector2(1000f, 64f), new Vector2(0f, 168f));
         placingHint.raycastTarget = false;
         Outline placingOutline = placingHint.gameObject.AddComponent<Outline>();
         placingOutline.effectColor = new Color(0f, 0f, 0f, 0.85f);
@@ -354,17 +356,23 @@ public class MobileControls : MonoBehaviour
         rotateLeftButton = left.GetComponent<RectTransform>();
 
         Button right = CreateButton(parent, "RotateRightButton", new Vector2(260f, 112f),
-            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(310f, 30f),
+            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 162f),
             GrayButton, "ВПРАВО", 28, () => RotatePlacement(1));
         rotateRightButton = right.GetComponent<RectTransform>();
 
-        Button cancel = CreateButton(parent, "CancelButton", new Vector2(260f, 112f),
+        Button confirm = CreateButton(parent, "ConfirmPlacementButton", new Vector2(320f, 112f),
+            new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 162f),
+            GreenButton, "ПОСТАВИТЬ", 28, ConfirmPlacement);
+        confirmPlacementButton = confirm.GetComponent<RectTransform>();
+
+        Button cancel = CreateButton(parent, "CancelButton", new Vector2(320f, 112f),
             new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f),
             RedButton, "ОТМЕНА", 28, CancelPlacement);
         cancelButton = cancel.GetComponent<RectTransform>();
 
         rotateLeftButton.gameObject.SetActive(false);
         rotateRightButton.gameObject.SetActive(false);
+        confirmPlacementButton.gameObject.SetActive(false);
         cancelButton.gameObject.SetActive(false);
         placingHint.gameObject.SetActive(false);
     }
@@ -580,6 +588,12 @@ public class MobileControls : MonoBehaviour
     private void RotatePlacement(int direction)
     {
         if (buildManager != null) buildManager.RotatePlacement(direction);
+    }
+
+    private void ConfirmPlacement()
+    {
+        if (buildManager == null) ResolveReferences();
+        if (buildManager != null) buildManager.ConfirmMobilePlacement();
     }
 
     private void CancelPlacement()
