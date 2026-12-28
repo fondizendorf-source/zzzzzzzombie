@@ -372,6 +372,7 @@ public class MobileControls : MonoBehaviour
 
         rotateLeftButton.gameObject.SetActive(false);
         rotateRightButton.gameObject.SetActive(false);
+        confirmPlacementButton.gameObject.SetActive(false);
         cancelButton.gameObject.SetActive(false);
         placingHint.gameObject.SetActive(false);
     }
