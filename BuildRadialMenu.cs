@@ -473,8 +473,17 @@ public class BuildRadialMenu : MonoBehaviour
 
             if (sectorCosts[i] != null)
             {
-                sectorCosts[i].text = Localization.T(buildManager.GetCostText(type));
-                sectorCosts[i].color = affordable ? AffordableCost : UnaffordableCost;
+                string details = Localization.T(buildManager.GetCostText(type));
+                string missingText = buildManager.GetMissingResourcesText(type);
+                string zoneText = buildManager.GetZoneRequirementText(type);
+                if (!affordable && !string.IsNullOrEmpty(missingText))
+                    details += "\\n" + Localization.T("Не хватает: ") + Localization.T(missingText);
+                if (!string.IsNullOrEmpty(zoneText))
+                    details += "\\n" + Localization.T(zoneText);
+                if (lockedByPhase)
+                    details += "\\n" + Localization.T("Только между волнами");
+                sectorCosts[i].text = details;
+                sectorCosts[i].color = affordable && !lockedByPhase ? AffordableCost : UnaffordableCost;
             }
 
             if (sectorMissing != null && sectorMissing[i] != null)
@@ -509,18 +518,18 @@ public class BuildRadialMenu : MonoBehaviour
             }
         }
 
+        string storageLine = economy == null
+            ? ""
+            : (economy.StorageAtMaxTier
+                ? Localization.T("Склад ур. ") + tier
+                : Localization.T("Склад ур. ") + tier + " • " + economy.GetStorageUpgradeCost() + Localization.T(" зол."));
+        string resourceText = Localization.T("Золото: ") + gold +
+                              "\\n" + Localization.T("Дерево: ") + wood + "/" + woodCap +
+                              "\\n" + Localization.T("Камень: ") + stone + "/" + stoneCap;
         if (mobileResourcesText != null)
-        {
-            string storageLine = economy == null
-                ? ""
-                : (economy.StorageAtMaxTier
-                    ? Localization.T("Склад: макс. ур. ") + tier
-                    : Localization.T("Склад ур. ") + tier + " • " + economy.GetStorageUpgradeCost() + Localization.T(" зол."));
-            mobileResourcesText.text = Localization.T("Золото: ") + gold +
-                                       "    " + Localization.T("Дерево: ") + wood + "/" + woodCap +
-                                       "    " + Localization.T("Камень: ") + stone + "/" + stoneCap +
-                                       (string.IsNullOrEmpty(storageLine) ? "" : "    " + storageLine);
-        }
+            mobileResourcesText.text = resourceText;
+        if (centerResources != null)
+            centerResources.text = resourceText + (string.IsNullOrEmpty(storageLine) ? "" : "\\n" + storageLine);
 
         if (hintLabel != null) hintLabel.text = Localization.T(GetHintText());
         if (mobileMessageText != null) mobileMessageText.text = mobileMessage;
@@ -576,7 +585,7 @@ public class BuildRadialMenu : MonoBehaviour
             overlayButton.transition = Selectable.Transition.None;
             overlayButton.onClick.AddListener(CloseInternal);
 
-            BuildMobileGrid();
+            BuildMobileWheel();
         }
         else
         {
@@ -656,6 +665,87 @@ public class BuildRadialMenu : MonoBehaviour
         }
 
         BuildCenter();
+    }
+
+
+    /// <summary>
+    /// Компактное радиальное меню для телефона: шесть крупных секторов,
+    /// ресурсы в центре, выбор одним касанием.
+    /// </summary>
+    private void BuildMobileWheel()
+    {
+        RectTransform wheelRect = CreateRect("MobileWheel", root.transform);
+        Place(wheelRect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(800f, 800f), new Vector2(0f, 8f));
+        wheel = wheelRect;
+
+        int count = BuildManager.BuildingTypeCount;
+        sectorGraphics = new BuildRadialSector[count];
+        sectorNames = new Text[count];
+        sectorCosts = new Text[count];
+
+        float step = 360f / count;
+        const float gap = 2.8f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float centerAngle = 90f - i * step;
+            float start = centerAngle + step * 0.5f - gap * 0.5f;
+            float end = centerAngle - step * 0.5f + gap * 0.5f;
+
+            RectTransform sectorRect = CreateRect("MobileSector" + i, wheel);
+            Place(sectorRect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(800f, 800f), Vector2.zero);
+
+            BuildRadialSector graphic = sectorRect.gameObject.AddComponent<BuildRadialSector>();
+            graphic.innerRadius = 112f;
+            graphic.outerRadius = 372f;
+            graphic.startAngle = start;
+            graphic.endAngle = end;
+            graphic.raycastTarget = true;
+            graphic.SetBaseColor(AffordableSector);
+            sectorGraphics[i] = graphic;
+
+            Button button = sectorRect.gameObject.AddComponent<Button>();
+            button.targetGraphic = graphic;
+            button.transition = Selectable.Transition.None;
+            Navigation navigation = button.navigation;
+            navigation.mode = Navigation.Mode.None;
+            button.navigation = navigation;
+
+            BuildManager.BuildingType type = (BuildManager.BuildingType)i;
+            button.onClick.AddListener(() => ChooseMobileCard(type));
+
+            float radians = centerAngle * Mathf.Deg2Rad;
+            Vector2 labelPosition = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians)) * 250f;
+
+            RectTransform label = CreateRect("MobileLabel" + i, wheel);
+            Place(label, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(224f, 132f), labelPosition);
+
+            Text name = CreateText(label, "Name", "", 22, NameColor, TextAnchor.MiddleCenter);
+            name.fontStyle = FontStyle.Bold;
+            name.resizeTextForBestFit = true;
+            name.resizeTextMinSize = 15;
+            name.resizeTextMaxSize = 24;
+            Place(name.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(224f, 54f), new Vector2(0f, 30f));
+            sectorNames[i] = name;
+
+            Text cost = CreateText(label, "Cost", "", 16, AffordableCost, TextAnchor.MiddleCenter);
+            cost.resizeTextForBestFit = true;
+            cost.resizeTextMinSize = 12;
+            cost.resizeTextMaxSize = 18;
+            Place(cost.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(224f, 70f), new Vector2(0f, -24f));
+            sectorCosts[i] = cost;
+        }
+
+        BuildCenter();
+        if (centerTitle != null) centerTitle.fontSize = 19;
+        if (centerResources != null) centerResources.fontSize = 14;
+        if (closeLabel != null) closeLabel.fontSize = 16;
+        BuildHint();
     }
 
     private void BuildMobileGrid()
