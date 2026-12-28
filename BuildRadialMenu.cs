@@ -477,11 +477,11 @@ public class BuildRadialMenu : MonoBehaviour
                 string missingText = buildManager.GetMissingResourcesText(type);
                 string zoneText = buildManager.GetZoneRequirementText(type);
                 if (!affordable && !string.IsNullOrEmpty(missingText))
-                    details += "\\n" + Localization.T("Не хватает: ") + Localization.T(missingText);
+                    details += "\n" + Localization.T("Не хватает: ") + Localization.T(missingText);
                 if (!string.IsNullOrEmpty(zoneText))
-                    details += "\\n" + Localization.T(zoneText);
+                    details += "\n" + Localization.T(zoneText);
                 if (lockedByPhase)
-                    details += "\\n" + Localization.T("Только между волнами");
+                    details += "\n" + Localization.T("Только между волнами");
                 sectorCosts[i].text = details;
                 sectorCosts[i].color = affordable && !lockedByPhase ? AffordableCost : UnaffordableCost;
             }
@@ -527,12 +527,12 @@ public class BuildRadialMenu : MonoBehaviour
                 ? Localization.T("Склад ур. ") + tier
                 : Localization.T("Склад ур. ") + tier + " • " + economy.GetStorageUpgradeCost() + Localization.T(" зол."));
         string resourceText = Localization.T("Золото: ") + gold +
-                              "\\n" + Localization.T("Дерево: ") + wood + "/" + woodCap +
-                              "\\n" + Localization.T("Камень: ") + stone + "/" + stoneCap;
+                              "\n" + Localization.T("Дерево: ") + wood + "/" + woodCap +
+                              "\n" + Localization.T("Камень: ") + stone + "/" + stoneCap;
         if (mobileResourcesText != null)
             mobileResourcesText.text = resourceText;
         if (centerResources != null)
-            centerResources.text = resourceText + (string.IsNullOrEmpty(storageLine) ? "" : "\\n" + storageLine);
+            centerResources.text = resourceText + (string.IsNullOrEmpty(storageLine) ? "" : "\n" + storageLine);
 
         if (hintLabel != null) hintLabel.text = Localization.T(GetHintText());
         if (mobileMessageText != null) mobileMessageText.text = mobileMessage;
@@ -541,7 +541,7 @@ public class BuildRadialMenu : MonoBehaviour
     private static string GetHintText()
     {
         return MobileBuild.IsMobile
-            ? "Коснись постройки    •    Тап вне карточек — закрыть"
+            ? "Выбери сектор    •    Центр — закрыть"
             : "ЛКМ — выбрать    •    1–6 — быстрый выбор    •    B / Esc / ПКМ — закрыть";
     }
 
