@@ -553,12 +553,15 @@ public class WaveManager : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform panel = CreateRect("WavePanel", canvasGo.transform);
         panel.anchorMin = new Vector2(0.5f, 1f);
         panel.anchorMax = new Vector2(0.5f, 1f);
         panel.pivot = new Vector2(0.5f, 1f);
-        panel.sizeDelta = new Vector2(780f, 96f);
-        panel.anchoredPosition = new Vector2(0f, -18f);
+        panel.sizeDelta = mobile ? new Vector2(1140f, 100f) : new Vector2(780f, 96f);
+        // На телефоне панель сдвинута правее, чтобы не перекрывать панель ресурсов слева.
+        panel.anchoredPosition = mobile ? new Vector2(150f, -18f) : new Vector2(0f, -18f);
 
         titleBackground = panel.gameObject.AddComponent<Image>();
         titleBackground.color = NormalColor;
@@ -573,7 +576,7 @@ public class WaveManager : MonoBehaviour
 
         titleText = titleRect.gameObject.AddComponent<Text>();
         titleText.font = uiFont;
-        titleText.fontSize = 38;
+        titleText.fontSize = mobile ? 40 : 38;
         titleText.fontStyle = FontStyle.Bold;
         titleText.alignment = TextAnchor.MiddleCenter;
         titleText.color = Color.white;
@@ -584,11 +587,11 @@ public class WaveManager : MonoBehaviour
         infoRect.pivot = new Vector2(0.5f, 0f);
         infoRect.offsetMin = new Vector2(12f, 6f);
         infoRect.offsetMax = new Vector2(-12f, 0f);
-        infoRect.sizeDelta = new Vector2(-24f, 38f);
+        infoRect.sizeDelta = new Vector2(-24f, mobile ? 40f : 38f);
 
         infoText = infoRect.gameObject.AddComponent<Text>();
         infoText.font = uiFont;
-        infoText.fontSize = 21;
+        infoText.fontSize = mobile ? 23 : 21;
         infoText.alignment = TextAnchor.MiddleCenter;
         infoText.color = new Color(0.9f, 0.9f, 0.92f);
     }
@@ -641,7 +644,7 @@ public class WaveManager : MonoBehaviour
                                 Localization.T(" сек") +
                                 (IsWeaponSwapWindow
                                     ? Localization.T(MobileBuild.IsMobile
-                                        ? "   •   Оружие: кнопка"
+                                        ? "   •   Оружие: кнопка справа"
                                         : "   •   Оружие: Z/X/C/V/F")
                                     : "") + record;
                 break;

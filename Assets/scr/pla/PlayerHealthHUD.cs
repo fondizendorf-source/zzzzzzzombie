@@ -182,13 +182,15 @@ public class PlayerHealthHUD : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform panel = CreateRect("HealthPanel", canvasGo.transform);
         panel.anchorMin = new Vector2(0f, 1f);
         panel.anchorMax = new Vector2(0f, 1f);
         panel.pivot = new Vector2(0f, 1f);
-        panel.sizeDelta = new Vector2(300f, 86f);
-        // Встаёт сразу под панелью ресурсов (она занимает 300x200 от -20).
-        panel.anchoredPosition = new Vector2(20f, -232f);
+        panel.sizeDelta = mobile ? new Vector2(450f, 96f) : new Vector2(300f, 86f);
+        // Встаёт сразу под панелью ресурсов (на ПК 300x200, на телефоне 560x236 от -20).
+        panel.anchoredPosition = mobile ? new Vector2(20f, -266f) : new Vector2(20f, -232f);
 
         panelBackground = panel.gameObject.AddComponent<Image>();
         panelBackground.color = PanelColor;
@@ -198,12 +200,12 @@ public class PlayerHealthHUD : MonoBehaviour
         titleRect.anchorMin = new Vector2(0f, 1f);
         titleRect.anchorMax = new Vector2(0f, 1f);
         titleRect.pivot = new Vector2(0f, 1f);
-        titleRect.sizeDelta = new Vector2(170f, 24f);
-        titleRect.anchoredPosition = new Vector2(14f, -8f);
+        titleRect.sizeDelta = mobile ? new Vector2(250f, 32f) : new Vector2(170f, 24f);
+        titleRect.anchoredPosition = mobile ? new Vector2(18f, -8f) : new Vector2(14f, -8f);
 
         titleText = titleRect.gameObject.AddComponent<Text>();
         titleText.font = uiFont;
-        titleText.fontSize = 15;
+        titleText.fontSize = mobile ? 22 : 15;
         titleText.fontStyle = FontStyle.Bold;
         titleText.alignment = TextAnchor.MiddleLeft;
         titleText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -215,12 +217,12 @@ public class PlayerHealthHUD : MonoBehaviour
         valueRect.anchorMin = new Vector2(1f, 1f);
         valueRect.anchorMax = new Vector2(1f, 1f);
         valueRect.pivot = new Vector2(1f, 1f);
-        valueRect.sizeDelta = new Vector2(150f, 24f);
-        valueRect.anchoredPosition = new Vector2(-14f, -8f);
+        valueRect.sizeDelta = mobile ? new Vector2(190f, 32f) : new Vector2(150f, 24f);
+        valueRect.anchoredPosition = mobile ? new Vector2(-18f, -8f) : new Vector2(-14f, -8f);
 
         healthText = valueRect.gameObject.AddComponent<Text>();
         healthText.font = uiFont;
-        healthText.fontSize = 18;
+        healthText.fontSize = mobile ? 24 : 18;
         healthText.fontStyle = FontStyle.Bold;
         healthText.alignment = TextAnchor.MiddleRight;
         healthText.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -232,8 +234,8 @@ public class PlayerHealthHUD : MonoBehaviour
         barRect.anchorMin = new Vector2(0f, 1f);
         barRect.anchorMax = new Vector2(1f, 1f);
         barRect.pivot = new Vector2(0.5f, 1f);
-        barRect.sizeDelta = new Vector2(-28f, 24f);
-        barRect.anchoredPosition = new Vector2(0f, -40f);
+        barRect.sizeDelta = mobile ? new Vector2(-36f, 34f) : new Vector2(-28f, 24f);
+        barRect.anchoredPosition = mobile ? new Vector2(0f, -46f) : new Vector2(0f, -40f);
 
         barBackground = barRect.gameObject.AddComponent<Image>();
         barBackground.color = new Color(1f, 1f, 1f, 0.10f);

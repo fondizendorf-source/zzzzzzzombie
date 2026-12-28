@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -30,6 +32,11 @@ public class MobileControls : MonoBehaviour
     private static readonly Color RedButton = new Color(0.68f, 0.22f, 0.19f, 0.94f);
     private static readonly Color BlueButton = new Color(0.2f, 0.38f, 0.62f, 0.92f);
     private static readonly Color GrayButton = new Color(0.3f, 0.33f, 0.4f, 0.92f);
+    private static readonly Color UpgradeGreen = new Color(0.16f, 0.56f, 0.27f, 0.95f);
+    private static readonly Color MaxedBlue = new Color(0.2f, 0.42f, 0.68f, 0.92f);
+    private static readonly Color ModalRowColor = new Color(0.10f, 0.11f, 0.14f, 0.9f);
+    private static readonly Color ModalSelectedColor = new Color(0.16f, 0.48f, 0.24f, 0.95f);
+    private static readonly Color ModalLockedColor = new Color(0.36f, 0.14f, 0.12f, 0.92f);
 
     private Font uiFont;
     private Sprite circleSprite;
@@ -44,7 +51,9 @@ public class MobileControls : MonoBehaviour
     private RectTransform knifeButton;
     private Text knifeLabel;
     private RectTransform weaponButton;
-    private Text weaponLabel;
+    private Image weaponButtonBackground;
+    private Text weaponNameLabel;
+    private Text weaponStateLabel;
     private RectTransform buildButton;
     private Text buildButtonLabel;
     private RectTransform rotateLeftButton;
@@ -57,9 +66,25 @@ public class MobileControls : MonoBehaviour
     private Text selectButtonLabel;
 
     private GameObject weaponModal;
-    private RectTransform weaponList;
+    private RectTransform weaponModalContent;
     private Text weaponTitle;
+    private Text weaponNowText;
+    private Text weaponNextText;
+    private Text weaponCostText;
+    private Text weaponReqText;
+    private Text weaponPhaseText;
+    private Image weaponNowBackground;
+    private Image weaponNextBackground;
+    private Image weaponCostBackground;
+    private Image weaponReqBackground;
+    private Image weaponPhaseBackground;
+    private Button weaponUpgradeButton;
+    private Image weaponUpgradeImage;
+    private Text weaponUpgradeLabel;
+    private Text weaponNoteText;
     private bool weaponModalOpen;
+    private int lastWeaponSignature = int.MinValue;
+    private int lastWeaponModalSignature = int.MinValue;
 
     private GameObject portraitRoot;
     private bool portraitPaused;
@@ -113,6 +138,10 @@ public class MobileControls : MonoBehaviour
         {
             lastLanguageVersion = Localization.Version;
             ApplyLanguage();
+            lastWeaponSignature = int.MinValue;
+            lastWeaponModalSignature = int.MinValue;
+            RefreshWeaponButton(true);
+            if (weaponModalOpen) RefreshWeaponModal(true);
         }
 
         hudRefreshTimer -= Time.unscaledDeltaTime;
@@ -124,6 +153,7 @@ public class MobileControls : MonoBehaviour
 
         bool placing = buildManager != null && buildManager.IsPlacing;
         bool modal = weaponModalOpen || BuildRadialMenu.IsOpen;
+        bool branchPending = weaponSystem == null || weaponSystem.NeedsBranchChoice;
 
         SetVisible(joystickRoot, !placing && !modal);
         SetVisible(buildButton, !placing && !modal);
@@ -131,16 +161,21 @@ public class MobileControls : MonoBehaviour
         SetVisible(knifeButton, !placing && !modal);
         SetVisible(markButton, !placing && !modal);
         SetVisible(selectButton, !placing && !modal);
+        // Кнопка оружия всегда на виду (кроме выбора ветки/режима стройки/модалок):
+        // открывает окно улучшения тира. Пока ветка не выбрана — скрыта.
+        SetVisible(weaponButton, !branchPending && !placing && !modal);
         SetVisible(rotateLeftButton, placing);
         SetVisible(rotateRightButton, placing);
         SetVisible(cancelButton, placing);
         SetVisible(placingHint != null ? placingHint.rectTransform : null, placing);
 
-        // Прогрессия оружия: ветка выбирается один раз на старте, дальше растут
-        // только тиры (кнопка улучшения в WeaponHUD). Старый выбор базового
-        // оружия из модального окна отключён, чтобы не обходить прогрессию.
-        SetVisible(weaponButton, false);
-        if (weaponModalOpen) CloseWeaponModal();
+        if (weaponModalOpen && (weaponSystem == null || weaponSystem.NeedsBranchChoice))
+        {
+            CloseWeaponModal();
+        }
+
+        if (weaponModalOpen) RefreshWeaponModal(false);
+        else if (!branchPending) RefreshWeaponButton(false);
 
         if (placing != lastPlacing)
         {
@@ -154,11 +189,6 @@ public class MobileControls : MonoBehaviour
         if (knifeSystem != null && knifeLabel != null)
         {
             knifeLabel.text = Localization.T("НОЖ") + " ×" + knifeSystem.Knives;
-        }
-
-        if (weaponModalOpen && (weaponSystem == null || !weaponSystem.CanSelectWeapon))
-        {
-            CloseWeaponModal();
         }
     }
 
@@ -264,27 +294,40 @@ public class MobileControls : MonoBehaviour
             null);
         knifeLabel = knifeButton.GetComponentInChildren<Text>();
 
-        Button weapon = CreateButton(parent, "WeaponButton", new Vector2(330f, 96f),
-            new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 468f),
-            BlueButton, "ОРУЖИЕ: ", 24, OpenWeaponModal);
+        // Кнопка оружия — под паузой в правом верхнем углу: две строки
+        // (ветка + тир/статус улучшения). Зелёная, когда улучшение доступно.
+        Button weapon = CreateButton(parent, "WeaponButton", new Vector2(320f, 132f),
+            new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -162f),
+            BlueButton, "", 26, OpenWeaponModal);
         weaponButton = weapon.GetComponent<RectTransform>();
-        weaponLabel = weapon.GetComponentInChildren<Text>();
+        weaponButtonBackground = weapon.GetComponent<Image>();
+        weaponNameLabel = weapon.GetComponentInChildren<Text>();
+        weaponNameLabel.fontSize = 30;
+        weaponNameLabel.fontStyle = FontStyle.Bold;
+        weaponNameLabel.alignment = TextAnchor.MiddleCenter;
+        weaponNameLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Stretch(weaponNameLabel.rectTransform, 6f, 58f, 6f, 10f);
 
-        Button build = CreateButton(parent, "BuildButton", new Vector2(330f, 96f),
-            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 360f),
-            GreenButton, "СТРОИТЬ", 26, OpenBuildMenu);
+        weaponStateLabel = CreateText(weaponButton, "State", "", 20, Color.white, TextAnchor.MiddleCenter);
+        weaponStateLabel.fontStyle = FontStyle.Bold;
+        weaponStateLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Stretch(weaponStateLabel.rectTransform, 4f, 12f, 4f, 78f);
+
+        Button build = CreateButton(parent, "BuildButton", new Vector2(360f, 112f),
+            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 352f),
+            GreenButton, "СТРОИТЬ", 28, OpenBuildMenu);
         buildButton = build.GetComponent<RectTransform>();
         buildButtonLabel = build.GetComponentInChildren<Text>();
 
-        Button mark = CreateButton(parent, "MarkButton", new Vector2(160f, 64f),
-            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 466f),
-            GrayButton, "МЕТКА", 22, MarkTarget);
+        Button mark = CreateButton(parent, "MarkButton", new Vector2(200f, 80f),
+            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 476f),
+            GrayButton, "МЕТКА", 26, MarkTarget);
         markButton = mark.GetComponent<RectTransform>();
         markButtonLabel = mark.GetComponentInChildren<Text>();
 
-        Button select = CreateButton(parent, "SelectButton", new Vector2(160f, 64f),
-            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(200f, 466f),
-            GrayButton, "ВЫБОР", 22, CycleBuildingSelection);
+        Button select = CreateButton(parent, "SelectButton", new Vector2(200f, 80f),
+            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(242f, 476f),
+            GrayButton, "ВЫБОР", 26, CycleBuildingSelection);
         selectButton = select.GetComponent<RectTransform>();
         selectButtonLabel = select.GetComponentInChildren<Text>();
 
@@ -293,10 +336,10 @@ public class MobileControls : MonoBehaviour
             DarkButton, "II", 34, PauseMenuUI.Show);
         pause.GetComponent<Image>().sprite = GetCircleSprite();
 
-        placingHint = CreateText(parent, "PlacingHint", "Нажми на землю, чтобы поставить",
-            30, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
+        placingHint = CreateText(parent, "PlacingHint", "Тап по земле — поставить",
+            32, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
         Place(placingHint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(1200f, 60f), new Vector2(0f, 176f));
+            new Vector2(1300f, 64f), new Vector2(0f, 168f));
         placingHint.raycastTarget = false;
         Outline placingOutline = placingHint.gameObject.AddComponent<Outline>();
         placingOutline.effectColor = new Color(0f, 0f, 0f, 0.85f);
@@ -305,19 +348,19 @@ public class MobileControls : MonoBehaviour
 
     private void BuildPlacementButtons(Transform parent)
     {
-        Button left = CreateButton(parent, "RotateLeftButton", new Vector2(240f, 110f),
+        Button left = CreateButton(parent, "RotateLeftButton", new Vector2(260f, 112f),
             new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(30f, 30f),
-            GrayButton, "ВЛЕВО", 26, () => RotatePlacement(-1));
+            GrayButton, "ВЛЕВО", 28, () => RotatePlacement(-1));
         rotateLeftButton = left.GetComponent<RectTransform>();
 
-        Button right = CreateButton(parent, "RotateRightButton", new Vector2(240f, 110f),
-            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(290f, 30f),
-            GrayButton, "ВПРАВО", 26, () => RotatePlacement(1));
+        Button right = CreateButton(parent, "RotateRightButton", new Vector2(260f, 112f),
+            new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(310f, 30f),
+            GrayButton, "ВПРАВО", 28, () => RotatePlacement(1));
         rotateRightButton = right.GetComponent<RectTransform>();
 
-        Button cancel = CreateButton(parent, "CancelButton", new Vector2(240f, 110f),
+        Button cancel = CreateButton(parent, "CancelButton", new Vector2(260f, 112f),
             new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f),
-            RedButton, "ОТМЕНА", 26, CancelPlacement);
+            RedButton, "ОТМЕНА", 28, CancelPlacement);
         cancelButton = cancel.GetComponent<RectTransform>();
 
         rotateLeftButton.gameObject.SetActive(false);
@@ -328,9 +371,85 @@ public class MobileControls : MonoBehaviour
 
     private void BuildWeaponModal(Transform parent)
     {
-        weaponModal = CreateModal(parent, "WeaponModal", new Vector2(1000f, 900f),
-            "ВЫБЕРИ ОРУЖИЕ", out weaponTitle, out weaponList, CloseWeaponModal);
+        weaponModal = CreateModal(parent, "WeaponModal", new Vector2(1360f, 880f),
+            "ПРОКАЧКА ОРУЖИЯ", out weaponTitle, out weaponModalContent, CloseWeaponModal);
+
+        weaponNowText = CreateWeaponModalRow(weaponModalContent, "NowRow", 4f, 66f, 34, true,
+            out weaponNowBackground);
+        weaponNextText = CreateWeaponModalRow(weaponModalContent, "NextRow", 78f, 48f, 30, false,
+            out weaponNextBackground);
+        weaponCostText = CreateWeaponModalRow(weaponModalContent, "CostRow", 132f, 46f, 27, false,
+            out weaponCostBackground);
+        weaponReqText = CreateWeaponModalRow(weaponModalContent, "ReqRow", 184f, 46f, 25, false,
+            out weaponReqBackground);
+        weaponPhaseText = CreateWeaponModalRow(weaponModalContent, "PhaseRow", 236f, 44f, 27, false,
+            out weaponPhaseBackground);
+
+        RectTransform upgradeRect = CreateRect("UpgradeButton", weaponModalContent);
+        Place(upgradeRect, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(880f, 104f), new Vector2(0f, -296f));
+
+        weaponUpgradeImage = upgradeRect.gameObject.AddComponent<Image>();
+        weaponUpgradeImage.color = UpgradeGreen;
+        weaponUpgradeImage.raycastTarget = true;
+
+        weaponUpgradeButton = upgradeRect.gameObject.AddComponent<Button>();
+        weaponUpgradeButton.targetGraphic = weaponUpgradeImage;
+        ColorBlock colors = ColorBlock.defaultColorBlock;
+        colors.normalColor = Color.white;
+        colors.highlightedColor = new Color(0.92f, 0.98f, 0.92f, 1f);
+        colors.pressedColor = new Color(0.75f, 0.85f, 0.75f, 1f);
+        colors.selectedColor = Color.white;
+        colors.disabledColor = Color.white;
+        colors.colorMultiplier = 1f;
+        colors.fadeDuration = 0.08f;
+        weaponUpgradeButton.colors = colors;
+        Navigation navigation = weaponUpgradeButton.navigation;
+        navigation.mode = Navigation.Mode.None;
+        weaponUpgradeButton.navigation = navigation;
+        weaponUpgradeButton.onClick.AddListener(OnWeaponUpgradeClicked);
+
+        weaponUpgradeLabel = CreateText(upgradeRect, "Label", "УЛУЧШИТЬ", 36, Color.white, TextAnchor.MiddleCenter);
+        weaponUpgradeLabel.fontStyle = FontStyle.Bold;
+        Stretch(weaponUpgradeLabel.rectTransform, 16f, 8f, 16f, 8f);
+
+        weaponNoteText = CreateText(weaponModalContent, "Note", "", 24,
+            new Color(0.82f, 0.88f, 0.96f, 0.95f), TextAnchor.UpperCenter);
+        weaponNoteText.supportRichText = true;
+        Place(weaponNoteText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(1200f, 92f), new Vector2(0f, -416f));
+
         weaponModal.SetActive(false);
+    }
+
+    private Text CreateWeaponModalRow(RectTransform parent, string name, float top, float height,
+        int fontSize, bool bold, out Image background)
+    {
+        RectTransform row = CreateRect(name, parent);
+        row.anchorMin = new Vector2(0f, 1f);
+        row.anchorMax = new Vector2(1f, 1f);
+        row.pivot = new Vector2(0.5f, 1f);
+        row.sizeDelta = new Vector2(-40f, height);
+        row.anchoredPosition = new Vector2(0f, -top);
+
+        background = row.gameObject.AddComponent<Image>();
+        background.color = ModalRowColor;
+        background.raycastTarget = false;
+
+        RectTransform labelRect = CreateRect("Label", row);
+        Stretch(labelRect, 18f, 0f, 18f, 0f);
+
+        Text label = labelRect.gameObject.AddComponent<Text>();
+        label.font = uiFont;
+        label.fontSize = fontSize;
+        label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+        label.alignment = TextAnchor.MiddleLeft;
+        label.color = new Color(0.96f, 0.98f, 1f);
+        label.supportRichText = true;
+        label.horizontalOverflow = HorizontalWrapMode.Wrap;
+        label.verticalOverflow = VerticalWrapMode.Overflow;
+        label.raycastTarget = false;
+        return label;
     }
 
     private void BuildPortrait(Transform parent)
@@ -383,11 +502,11 @@ public class MobileControls : MonoBehaviour
 
         content = CreateRect("Content", panel);
         Place(content, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(size.x - 100f, size.y - 220f), new Vector2(0f, -10f));
+            new Vector2(size.x - 100f, size.y - 230f), new Vector2(0f, -10f));
 
-        Button close = CreateButton(panel, "CloseButton", new Vector2(300f, 84f),
-            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 34f),
-            RedButton, "ЗАКРЫТЬ", 28, onClose);
+        Button close = CreateButton(panel, "CloseButton", new Vector2(380f, 88f),
+            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 24f),
+            RedButton, "ЗАКРЫТЬ", 30, onClose);
         close.GetComponent<Image>().raycastTarget = true;
 
         return root.gameObject;
@@ -399,13 +518,18 @@ public class MobileControls : MonoBehaviour
 
     private void OpenWeaponModal()
     {
-        // Выбор базового оружия заменён прогрессией: ветка + тиры.
-        if (weaponSystem == null || !weaponSystem.CanSelectWeapon || WeaponSystem.Active != null) return;
+        // Модальное окно прогрессии оружия: показывает текущий тир, следующий,
+        // цену, требования и фазу; кнопка «УЛУЧШИТЬ» вызывает TryUpgradeTier().
+        // На время чтения окно ставит игру на паузу.
+        ResolveReferences();
+        if (weaponSystem == null || weaponSystem.NeedsBranchChoice) return;
+        if (weaponModalOpen) return;
 
         MobileInput.Reset();
         weaponModalOpen = true;
+        lastWeaponModalSignature = int.MinValue;
         weaponModal.SetActive(true);
-        RebuildWeaponRows();
+        RefreshWeaponModal(true);
         GameTime.Pause(modalPauseToken);
     }
 
@@ -418,52 +542,16 @@ public class MobileControls : MonoBehaviour
         GameTime.Resume(modalPauseToken);
     }
 
-    private void RebuildWeaponRows()
+    private void OnWeaponUpgradeClicked()
     {
-        ClearChildren(weaponList);
         if (weaponSystem == null) return;
 
-        int count = weaponSystem.Weapons.Length;
-        float rowHeight = 118f;
-        float gap = 12f;
-        float total = count * rowHeight + Mathf.Max(0, count - 1) * gap;
-
-        for (int i = 0; i < count; i++)
+        if (weaponSystem.TryUpgradeTier())
         {
-            int index = i;
-            RectTransform row = CreateRect("Weapon" + i, weaponList);
-            Place(row, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(880f, rowHeight),
-                new Vector2(0f, total / 2f - rowHeight / 2f - i * (rowHeight + gap)));
-
-            Image background = row.gameObject.AddComponent<Image>();
-            background.color = weaponSystem.CurrentIndex == i
-                ? new Color(0.25f, 0.34f, 0.24f, 0.95f)
-                : new Color(0.12f, 0.14f, 0.19f, 0.95f);
-
-            Button button = row.gameObject.AddComponent<Button>();
-            button.targetGraphic = background;
-            button.transition = Selectable.Transition.None;
-            button.onClick.AddListener(() =>
-            {
-                if (weaponSystem.SelectWeapon(index)) CloseWeaponModal();
-            });
-
-            WeaponSystem.WeaponDefinition definition = weaponSystem.Weapons[i];
-            string name = Localization.T(definition.displayName);
-            string stats = definition.ranged
-                ? Localization.T($"урон {weaponSystem.GetEffectiveDamage(i):0}") +
-                  "   " + Localization.T("дальний бой") +
-                  "   " + Localization.T("стрелы")
-                : Localization.T(
-                        $"урон {weaponSystem.GetEffectiveDamage(i):0}   радиус {weaponSystem.GetEffectiveRadius(i):0.0} м") +
-                  "   " + Localization.T(weaponSystem.GetTargetsText(i));
-
-            Text label = CreateText(row, "Label",
-                $"{name}   <color={DamageTypeInfo.ColorHex(definition.damageType)}>{Localization.T(DamageTypeInfo.Name(definition.damageType))}</color>   {stats}",
-                28, Color.white, TextAnchor.MiddleCenter);
-            label.supportRichText = true;
-            Stretch(label.rectTransform, 24f, 8f, 24f, 8f);
+            lastWeaponModalSignature = int.MinValue;
+            lastWeaponSignature = int.MinValue;
+            RefreshWeaponModal(true);
+            RefreshWeaponButton(true);
         }
     }
 
@@ -499,26 +587,293 @@ public class MobileControls : MonoBehaviour
         if (buildManager != null) buildManager.CancelPlacement();
     }
 
-    private void RefreshWeaponButtonLabel()
+    private int CalcWeaponSignature()
     {
-        if (weaponLabel == null) return;
+        unchecked
+        {
+            int h = 17;
+            h = h * 31 + (weaponSystem != null ? (int)weaponSystem.CurrentBranch : -1);
+            h = h * 31 + (weaponSystem != null ? weaponSystem.CurrentTier : -1);
+            h = h * 31 + (weaponSystem != null && weaponSystem.NeedsBranchChoice ? 1 : 0);
+            h = h * 31 + (weaponSystem != null && weaponSystem.IsIntermissionPhase() ? 1 : 0);
+            EconomyManager economy = EconomyManager.Instance;
+            h = h * 31 + (economy != null ? economy.Gold : -1);
+            h = h * 31 + (economy != null ? economy.Wood : -1);
+            h = h * 31 + (economy != null ? economy.Stone : -1);
+            h = h * 31 + (economy != null ? economy.StorageTier : -1);
+            h = h * 31 + MaxOwnedBuildingLevel(BuildManager.BuildingType.Sawmill);
+            h = h * 31 + MaxOwnedBuildingLevel(BuildManager.BuildingType.Quarry);
+            WaveManager waveManager = WaveManager.Instance;
+            h = h * 31 + (waveManager != null ? (int)waveManager.CurrentPhase : -1);
+            h = h * 31 + Localization.Version;
+            return h;
+        }
+    }
 
-        string name = weaponSystem != null && weaponSystem.CurrentWeapon != null
-            ? Localization.T(weaponSystem.CurrentWeapon.displayName)
-            : string.Empty;
+    private void RefreshWeaponButton(bool force)
+    {
+        if (weaponSystem == null) return;
+        if (weaponSystem.NeedsBranchChoice)
+        {
+            lastWeaponSignature = int.MinValue;
+            return;
+        }
 
-        weaponLabel.text = Localization.T("ОРУЖИЕ: ") + name;
+        int signature = CalcWeaponSignature();
+        if (!force && signature == lastWeaponSignature) return;
+        lastWeaponSignature = signature;
+
+        int tier = weaponSystem.CurrentTier;
+        bool maxTier = tier >= WeaponProgression.MaxTier;
+        bool intermission = weaponSystem.IsIntermissionPhase();
+        WeaponTierCost cost = weaponSystem.GetNextTierCost();
+
+        string state;
+        Color background;
+        if (maxTier)
+        {
+            state = "МАКСИМУМ";
+            background = MaxedBlue;
+        }
+        else if (!intermission)
+        {
+            state = "ПОСЛЕ ВОЛНЫ";
+            background = BlueButton;
+        }
+        else if (!WeaponRequirementsMet(cost))
+        {
+            state = "НУЖНЫ ПОСТРОЙКИ";
+            background = BlueButton;
+        }
+        else if (!CanAffordWeapon(cost))
+        {
+            state = "НЕТ РЕСУРСОВ";
+            background = BlueButton;
+        }
+        else
+        {
+            state = "УЛУЧШИТЬ";
+            background = UpgradeGreen;
+        }
+
+        if (weaponButtonBackground != null) weaponButtonBackground.color = background;
+        if (weaponNameLabel != null)
+        {
+            weaponNameLabel.text = Localization.T(weaponSystem.GetCurrentBranchName());
+        }
+        if (weaponStateLabel != null)
+        {
+            weaponStateLabel.text = Localization.T("ТИР ") + tier + "/" + WeaponProgression.MaxTier +
+                                    " • " + Localization.T(state);
+        }
+    }
+
+    private void RefreshWeaponModal(bool force)
+    {
+        if (!weaponModalOpen || weaponSystem == null || weaponModalContent == null) return;
+        if (weaponSystem.NeedsBranchChoice) return;
+
+        int signature = CalcWeaponSignature();
+        if (!force && signature == lastWeaponModalSignature) return;
+        lastWeaponModalSignature = signature;
+
+        int tier = weaponSystem.CurrentTier;
+        bool intermission = weaponSystem.IsIntermissionPhase();
+        bool maxTier = tier >= WeaponProgression.MaxTier;
+        WeaponTierCost cost = weaponSystem.GetNextTierCost();
+        WeaponBranch branch = weaponSystem.CurrentBranch;
+        string branchName = Localization.T(weaponSystem.GetCurrentBranchName());
+        WeaponSystem.WeaponDefinition definition = weaponSystem.CurrentWeapon;
+        string weaponName = definition != null ? Localization.T(definition.displayName) : "—";
+        int damage = definition != null ? Mathf.RoundToInt(definition.damage) : 0;
+
+        if (weaponTitle != null)
+        {
+            weaponTitle.text = Localization.T("ПРОКАЧКА ОРУЖИЯ") + "  •  " + branchName;
+        }
+
+        if (weaponNowText != null)
+        {
+            weaponNowText.text = Localization.T("Сейчас: ") + "<b>" + weaponName + "</b>" +
+                                 "   •   " + Localization.T("урон ") + damage +
+                                 "   •   " + Localization.T("ТИР ") + tier + "/" + WeaponProgression.MaxTier;
+        }
+        if (weaponNowBackground != null) weaponNowBackground.color = ModalSelectedColor;
+
+        if (maxTier)
+        {
+            if (weaponNextText != null)
+            {
+                weaponNextText.text = "<b>" + Localization.T("Максимальный тир ветки достигнут") + "</b>";
+            }
+            if (weaponNextBackground != null) weaponNextBackground.color = ModalSelectedColor;
+            SetWeaponRowVisible(weaponCostText, false);
+            SetWeaponRowVisible(weaponReqText, false);
+            SetWeaponRowVisible(weaponPhaseText, false);
+
+            if (weaponUpgradeButton != null) weaponUpgradeButton.interactable = false;
+            if (weaponUpgradeImage != null) weaponUpgradeImage.color = GrayButton;
+            if (weaponUpgradeLabel != null) weaponUpgradeLabel.text = Localization.T("МАКСИМУМ");
+        }
+        else
+        {
+            string nextName = Localization.T(WeaponSystem.GetTierDisplayName(branch, tier + 1));
+            if (weaponNextText != null)
+            {
+                weaponNextText.text = Localization.T("Следующий тир: ") + "<b>" + nextName + "</b>";
+            }
+            if (weaponNextBackground != null) weaponNextBackground.color = ModalRowColor;
+
+            bool canAfford = CanAffordWeapon(cost);
+            bool requirementsMet = WeaponRequirementsMet(cost);
+
+            SetWeaponRowVisible(weaponCostText, true);
+            SetWeaponRowVisible(weaponReqText, true);
+            SetWeaponRowVisible(weaponPhaseText, true);
+
+            if (weaponCostText != null)
+            {
+                weaponCostText.text = Localization.T("Цена: ") + FormatWeaponCost(cost);
+            }
+            if (weaponCostBackground != null)
+            {
+                weaponCostBackground.color = canAfford ? ModalRowColor : ModalLockedColor;
+            }
+
+            if (weaponReqText != null)
+            {
+                weaponReqText.text = Localization.T("Требования: ") + FormatWeaponReq(cost);
+            }
+            if (weaponReqBackground != null)
+            {
+                weaponReqBackground.color = requirementsMet ? ModalRowColor : ModalLockedColor;
+            }
+
+            if (weaponPhaseText != null)
+            {
+                weaponPhaseText.text = Localization.T("Фаза: ") + (intermission
+                    ? "<color=#8FE388>" + Localization.T("перерыв — можно улучшить") + "</color>"
+                    : "<color=#FFB0A8>" + Localization.T("волна идёт — улучшение недоступно") + "</color>");
+            }
+            if (weaponPhaseBackground != null)
+            {
+                weaponPhaseBackground.color = intermission ? ModalRowColor : ModalLockedColor;
+            }
+
+            bool canUpgrade = weaponSystem.CanUpgradeTier(out _);
+            if (weaponUpgradeButton != null) weaponUpgradeButton.interactable = canUpgrade;
+            if (weaponUpgradeImage != null) weaponUpgradeImage.color = canUpgrade ? UpgradeGreen : GrayButton;
+            if (weaponUpgradeLabel != null) weaponUpgradeLabel.text = Localization.T("УЛУЧШИТЬ");
+        }
+
+        if (weaponNoteText != null)
+        {
+            weaponNoteText.text = BuildWeaponNote(branch, tier);
+        }
+    }
+
+    private static void SetWeaponRowVisible(Text label, bool visible)
+    {
+        if (label == null) return;
+        Transform row = label.transform.parent;
+        if (row != null && row.gameObject.activeSelf != visible) row.gameObject.SetActive(visible);
+    }
+
+    private static int MaxOwnedBuildingLevel(BuildManager.BuildingType type)
+    {
+        int max = 0;
+        var list = BuildingHealth.ActiveBuildings;
+        for (int i = 0; i < list.Count; i++)
+        {
+            BuildingHealth building = list[i];
+            if (building == null || building.IsDestroyed) continue;
+            if (building.Kind != type) continue;
+            if (building.Level > max) max = building.Level;
+        }
+        return max;
+    }
+
+    private static bool CanAffordWeapon(WeaponTierCost cost)
+    {
+        EconomyManager economy = EconomyManager.Instance;
+        return economy != null && economy.CanAfford(cost.gold, cost.wood, cost.stone);
+    }
+
+    private static bool WeaponRequirementsMet(WeaponTierCost cost)
+    {
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy == null) return false;
+        if (cost.requiredSawmillLevel > 0 &&
+            MaxOwnedBuildingLevel(BuildManager.BuildingType.Sawmill) < cost.requiredSawmillLevel) return false;
+        if (cost.requiredQuarryLevel > 0 &&
+            MaxOwnedBuildingLevel(BuildManager.BuildingType.Quarry) < cost.requiredQuarryLevel) return false;
+        if (cost.requiredStorageTier > 0 && economy.StorageTier < cost.requiredStorageTier) return false;
+        return true;
+    }
+
+    private static string FormatWeaponCost(WeaponTierCost cost)
+    {
+        StringBuilder sb = new StringBuilder();
+        sb.Append(cost.gold).Append(" зол.");
+        if (cost.wood > 0) sb.Append(" + ").Append(cost.wood).Append(" дер.");
+        if (cost.stone > 0) sb.Append(" + ").Append(cost.stone).Append(" кам.");
+
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy != null)
+        {
+            sb.Append("  <color=#CFCFCF>(у вас: ").Append(economy.Gold).Append(" зол., ")
+              .Append(economy.Wood).Append(" дер., ")
+              .Append(economy.Stone).Append(" кам.)</color>");
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatWeaponReq(WeaponTierCost cost)
+    {
+        List<string> parts = new List<string>();
+        if (cost.requiredSawmillLevel > 0)
+        {
+            parts.Add("лесопилка ур." + cost.requiredSawmillLevel +
+                      " (сейчас " + MaxOwnedBuildingLevel(BuildManager.BuildingType.Sawmill) + ")");
+        }
+        if (cost.requiredQuarryLevel > 0)
+        {
+            parts.Add("каменоломня ур." + cost.requiredQuarryLevel +
+                      " (сейчас " + MaxOwnedBuildingLevel(BuildManager.BuildingType.Quarry) + ")");
+        }
+        if (cost.requiredStorageTier > 0)
+        {
+            EconomyManager economy = EconomyManager.Instance;
+            parts.Add("склад ур." + cost.requiredStorageTier +
+                      " (сейчас " + (economy != null ? economy.StorageTier : 0) + ")");
+        }
+        if (parts.Count == 0) return "нет";
+        return string.Join(", ", parts);
+    }
+
+    private static string BuildWeaponNote(WeaponBranch branch, int tier)
+    {
+        StringBuilder sb = new StringBuilder();
+        sb.Append("Ветка: ");
+        for (int i = 1; i <= WeaponProgression.MaxTier; i++)
+        {
+            if (i > 1) sb.Append(" → ");
+            string name = Localization.T(WeaponSystem.GetTierDisplayName(branch, i));
+            if (i == tier) sb.Append("<color=#FFD866><b>").Append(name).Append("</b></color>");
+            else sb.Append(name);
+        }
+        sb.Append("\n").Append("Улучшения покупаются только между волнами.");
+        return sb.ToString();
     }
 
     private void ApplyLanguage()
     {
-        RefreshWeaponButtonLabel();
-        if (buildButtonLabel != null) buildButtonLabel.text = Localization.T("СТРОИТЬ");
+        if (buildButtonLabel != null) buildButtonLabel.text = Localization.T(lastPlacing ? "ОТМЕНА" : "СТРОИТЬ");
         if (markButtonLabel != null) markButtonLabel.text = Localization.T("МЕТКА");
         if (selectButtonLabel != null) selectButtonLabel.text = Localization.T("ВЫБОР");
 
-        if (weaponTitle != null) weaponTitle.text = Localization.T("ВЫБЕРИ ОРУЖИЕ");
-        if (placingHint != null) placingHint.text = Localization.T("Нажми на землю, чтобы поставить");
+        if (weaponTitle != null) weaponTitle.text = Localization.T("ПРОКАЧКА ОРУЖИЯ");
+        if (placingHint != null) placingHint.text = Localization.T("Тап по земле — поставить");
     }
 
     private void HideDesktopHud()
@@ -541,16 +896,6 @@ public class MobileControls : MonoBehaviour
             group.alpha = 0f;
             group.blocksRaycasts = false;
             group.interactable = false;
-        }
-    }
-
-    private static void ClearChildren(RectTransform parent)
-    {
-        if (parent == null) return;
-
-        for (int i = parent.childCount - 1; i >= 0; i--)
-        {
-            Destroy(parent.GetChild(i).gameObject);
         }
     }
 

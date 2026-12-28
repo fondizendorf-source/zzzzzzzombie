@@ -60,6 +60,8 @@ public class BuildManager : MonoBehaviour
     private string ghostReason = string.Empty;
     private Vector3 ghostPosition;
     private Bounds ghostBounds;
+    private Vector2 lastGhostScreen;
+    private bool hasLastGhostScreen;
 
     private Material ghostOkMaterial;
     private Material ghostBadMaterial;
@@ -155,8 +157,15 @@ public class BuildManager : MonoBehaviour
 
         if (!isPlacing)
         {
-            HandleSelectionClick();
-            if (MobileBuild.IsMobile) MobileInput.ClearPlaceTap();
+            if (MobileBuild.IsMobile)
+            {
+                HandleMobileSelectionTap();
+                MobileInput.ClearPlaceTap();
+            }
+            else
+            {
+                HandleSelectionClick();
+            }
             return;
         }
 
@@ -193,7 +202,9 @@ public class BuildManager : MonoBehaviour
     {
         if (MobileInput.ConsumePlaceTap(out Vector2 screenPosition))
         {
-            if (IsPointerOverUI()) return;
+            // Тап приходит только из области обзора (MobileTouchArea): кнопки и
+            // панели HUD перехватывают касание раньше, поэтому проверка
+            // IsPointerOverUI() здесь только блокировала установку.
             UpdateGhost(screenPosition);
             TryPlaceAtGhost();
             return;
@@ -203,6 +214,41 @@ public class BuildManager : MonoBehaviour
         {
             UpdateGhost(MobileInput.PointerPosition);
         }
+        else if (hasLastGhostScreen)
+        {
+            // После поворота экрана пересчитываем призрак в той же точке
+            // (с ограничением по новым границам), чтобы он не «залипал».
+            UpdateGhost(ClampScreenPosition(lastGhostScreen));
+        }
+    }
+
+    /// <summary>Тап по постройке выбирает её, тап по пустой земле снимает выбор.</summary>
+    private void HandleMobileSelectionTap()
+    {
+        if (!MobileInput.ConsumePlaceTap(out Vector2 screenPosition)) return;
+
+        Camera cam = Camera.main;
+        if (cam == null) return;
+
+        Ray ray = cam.ScreenPointToRay(screenPosition);
+        if (Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, BuildRayMask(), QueryTriggerInteraction.Ignore))
+        {
+            BuildingHealth building = hit.collider.GetComponentInParent<BuildingHealth>();
+            if (building != null && !building.IsDestroyed)
+            {
+                SelectBuilding(building);
+                return;
+            }
+        }
+
+        DeselectBuilding();
+    }
+
+    private static Vector2 ClampScreenPosition(Vector2 position)
+    {
+        position.x = Mathf.Clamp(position.x, 4f, Mathf.Max(4f, Screen.width - 4f));
+        position.y = Mathf.Clamp(position.y, 4f, Mathf.Max(4f, Screen.height - 4f));
+        return position;
     }
 
     private void HandleSelectionClick()
@@ -397,6 +443,15 @@ public class BuildManager : MonoBehaviour
         return wm != null && (wm.CurrentPhase == WaveManager.Phase.Spawning || wm.CurrentPhase == WaveManager.Phase.Fighting);
     }
 
+    public bool IsWaveActiveNow => IsWaveActive();
+
+    public string WavePlacementDeniedMessage => WavePlacementDenied;
+
+    public void NotifyWavePlacementDenied()
+    {
+        Fail(WavePlacementDenied);
+    }
+
     private bool ServiceLockedByWave()
     {
         if (!IsWaveActive()) return false;
@@ -404,7 +459,7 @@ public class BuildManager : MonoBehaviour
         return true;
     }
 
-    private bool CanPlaceDuringCurrentPhase(BuildingType type)
+    public bool CanPlaceDuringCurrentPhase(BuildingType type)
     {
         if (!IsWaveActive()) return true;
         return type == BuildingType.Sawmill || type == BuildingType.Quarry;
@@ -433,7 +488,19 @@ public class BuildManager : MonoBehaviour
         ghostYaw = 0f;
         isPlacing = true;
 
-        UpdateGhost();
+        if (MobileBuild.IsMobile)
+        {
+            Vector2 startScreen = MobileInput.HasPointer
+                ? MobileInput.PointerPosition
+                : hasLastGhostScreen
+                    ? ClampScreenPosition(lastGhostScreen)
+                    : new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            UpdateGhost(startScreen);
+        }
+        else
+        {
+            UpdateGhost();
+        }
         PlacementModeChanged?.Invoke(true);
     }
 
@@ -477,6 +544,9 @@ public class BuildManager : MonoBehaviour
     private void UpdateGhost(Vector2 screenPosition)
     {
         if (ghost == null) return;
+
+        lastGhostScreen = screenPosition;
+        hasLastGhostScreen = true;
 
         Camera cam = Camera.main;
         if (cam == null)
@@ -632,7 +702,12 @@ public class BuildManager : MonoBehaviour
         GameObject newBuilding = PlaceBuilding(currentType, ghostPosition, Quaternion.Euler(0f, ghostYaw, 0f));
         if (newBuilding == null) return;
 
-        if (MobileBuild.IsMobile && MobileInput.HasPointer) UpdateGhost(MobileInput.PointerPosition);
+        if (MobileBuild.IsMobile)
+        {
+            if (MobileInput.HasPointer) UpdateGhost(MobileInput.PointerPosition);
+            else if (hasLastGhostScreen) UpdateGhost(ClampScreenPosition(lastGhostScreen));
+            else UpdateGhost(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+        }
         else UpdateGhost();
     }
 

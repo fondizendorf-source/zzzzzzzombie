@@ -41,6 +41,7 @@ public class PauseMenuUI : MonoBehaviour
     private Text resolutionValue;
     private Text modeValue;
     private Button rewardedButton;
+    private Button leaderboardButton;
     private Button quitButton;
     private bool rewardedBusy;
     private bool restartBusy;
@@ -168,6 +169,14 @@ public class PauseMenuUI : MonoBehaviour
             rewardedButton.interactable = true;
             Text rewardLabel = rewardedButton.GetComponentInChildren<Text>(true);
             if (rewardLabel != null) rewardLabel.text = Localization.T("РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ");
+        }
+        if (leaderboardButton != null && MobileBuild.IsMobile)
+        {
+            // Без rewarded-кнопки «Лидерборд» на телефоне встаёт по центру.
+            RectTransform rect = leaderboardButton.GetComponent<RectTransform>();
+            Vector2 pos = rect.anchoredPosition;
+            pos.x = canReward ? -155f : 0f;
+            rect.anchoredPosition = pos;
         }
         if (hintText != null)
         {
@@ -361,41 +370,46 @@ public class PauseMenuUI : MonoBehaviour
         Stretch(overlay);
         overlay.gameObject.AddComponent<Image>().color = OverlayColor;
 
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform panel = CreateRect("Panel", root.transform);
         panel.anchorMin = new Vector2(0.5f, 0.5f);
         panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.sizeDelta = new Vector2(780f, 980f);
+        // На телефоне панель компактнее по высоте, чтобы целиком помещаться
+        // на экранах 20:9 и не обрезать нижнюю подсказку.
+        panel.sizeDelta = mobile ? new Vector2(820f, 900f) : new Vector2(780f, 980f);
         panel.anchoredPosition = Vector2.zero;
         panel.gameObject.AddComponent<Image>().color = PanelColor;
 
         Text title = CreateText("Title", panel, 58, FontStyle.Bold, Color.white);
-        SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(600f, 76f));
+        SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, mobile ? -24f : -34f), new Vector2(600f, mobile ? 68f : 76f));
         title.text = Localization.T("ПАУЗА");
 
         recordText = CreateText("Record", panel, 24, FontStyle.Normal, new Color(0.82f, 0.87f, 0.94f));
-        SetRect(recordText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -104f), new Vector2(600f, 40f));
+        SetRect(recordText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, mobile ? -94f : -104f), new Vector2(600f, mobile ? 36f : 40f));
 
-        volumeSlider = CreateSlider(panel, 120f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
-        sensitivitySlider = CreateSlider(panel, 20f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
+        volumeSlider = CreateSlider(panel, mobile ? 210f : 120f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
+        sensitivitySlider = CreateSlider(panel, mobile ? 120f : 20f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
 
         // Display settings (resolution / window mode).
-        CreateDisplayRow(panel, -70f, "Разрешение", out resolutionValue, CycleResolution);
-        CreateDisplayRow(panel, -130f, "Режим экрана", out modeValue, CycleFullscreenMode);
+        CreateDisplayRow(panel, mobile ? 30f : -70f, "Разрешение", out resolutionValue, CycleResolution);
+        CreateDisplayRow(panel, mobile ? -30f : -130f, "Режим экрана", out modeValue, CycleFullscreenMode);
 
-        CreateButton(panel, "Продолжить", -215f, new Color(0.18f, 0.55f, 0.28f), Close);
-        CreateButton(panel, "Начать заново", -295f, new Color(0.55f, 0.25f, 0.2f), Restart);
+        CreateButton(panel, "Продолжить", mobile ? -112f : -215f, new Color(0.18f, 0.55f, 0.28f), Close);
+        CreateButton(panel, "Начать заново", mobile ? -196f : -295f, new Color(0.55f, 0.25f, 0.2f), Restart);
 
-        rewardedButton = CreateButton(panel, "РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ", new Vector2(115f, -375f),
-            new Vector2(220f, 64f), new Color(0.55f, 0.38f, 0.12f), OnRewardedClicked, 17);
-        CreateButton(panel, "Лидерборд", new Vector2(-115f, -375f),
-            new Vector2(220f, 64f), new Color(0.18f, 0.32f, 0.5f), LeaderboardUI.Show, 24);
+        float rowY = mobile ? -285f : -375f;
+        rewardedButton = CreateButton(panel, "РЕКЛАМА: РЕМОНТ И ЛЕЧЕНИЕ", new Vector2(mobile ? 155f : 115f, rowY),
+            mobile ? new Vector2(290f, 72f) : new Vector2(220f, 64f), new Color(0.55f, 0.38f, 0.12f), OnRewardedClicked, mobile ? 18 : 17);
+        leaderboardButton = CreateButton(panel, "Лидерборд", new Vector2(mobile ? -155f : -115f, rowY),
+            mobile ? new Vector2(290f, 72f) : new Vector2(220f, 64f), new Color(0.18f, 0.32f, 0.5f), LeaderboardUI.Show, mobile ? 28 : 24);
 
-        quitButton = CreateButton(panel, "Выйти из игры", -450f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
+        quitButton = CreateButton(panel, "Выйти из игры", mobile ? -360f : -450f, new Color(0.34f, 0.2f, 0.2f), QuitGame);
         if (quitButton != null && IsWebGL()) quitButton.gameObject.SetActive(false);
 
-        hintText = CreateText("Hint", panel, 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
-        SetRect(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -485f), new Vector2(700f, 32f));
+        hintText = CreateText("Hint", panel, mobile ? 24 : 20, FontStyle.Normal, new Color(1f, 1f, 1f, 0.55f));
+        SetRect(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, mobile ? -420f : -485f), new Vector2(700f, 32f));
         hintText.text = MobileBuild.IsMobile
             ? Localization.T("Нажми «Продолжить», чтобы вернуться")
             : Localization.T("Esc — продолжить игру   •   F10 — выйти");
@@ -405,24 +419,52 @@ public class PauseMenuUI : MonoBehaviour
 
     private Slider CreateSlider(Transform parent, float y, string label, float min, float max, float value, UnityEngine.Events.UnityAction<float> onChanged, out Text valueText)
     {
-        Text labelText = CreateText("Label", parent, 24, FontStyle.Bold, new Color(0.9f, 0.93f, 0.98f));
-        SetRect(labelText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-240f, y + 28f), new Vector2(400f, 34f));
+        bool mobile = MobileBuild.IsMobile;
+        int labelSize = mobile ? 27 : 24;
+        // На телефоне подпись поднята выше: белый ползунок высокий и иначе
+        // перекрывал бы последние буквы подписи.
+        float labelOffsetY = mobile ? 46f : 28f;
+
+        Text labelText = CreateText("Label", parent, labelSize, FontStyle.Bold, new Color(0.9f, 0.93f, 0.98f));
+        labelText.raycastTarget = false;
+        SetRect(labelText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(mobile ? -70f : -240f, y + labelOffsetY), new Vector2(mobile ? 380f : 400f, 34f));
         labelText.alignment = TextAnchor.MiddleLeft;
         labelText.text = Localization.T(label);
 
-        valueText = CreateText("Value", parent, 24, FontStyle.Normal, new Color(1f, 0.85f, 0.45f));
-        SetRect(valueText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(250f, y + 28f), new Vector2(120f, 34f));
+        valueText = CreateText("Value", parent, labelSize, FontStyle.Normal, new Color(1f, 0.85f, 0.45f));
+        valueText.raycastTarget = false;
+        SetRect(valueText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(mobile ? 210f : 250f, y + labelOffsetY), new Vector2(mobile ? 100f : 120f, 34f));
         valueText.alignment = TextAnchor.MiddleRight;
 
         RectTransform sliderRect = CreateRect("Slider", parent);
         sliderRect.anchorMin = new Vector2(0.5f, 0.5f);
         sliderRect.anchorMax = new Vector2(0.5f, 0.5f);
         sliderRect.pivot = new Vector2(0.5f, 0.5f);
-        sliderRect.sizeDelta = new Vector2(520f, 18f);
+        // На телефоне выше невидимая зона касания, чтобы ползунок было
+        // удобно тянуть пальцем; видимая дорожка остаётся тонкой.
+        sliderRect.sizeDelta = new Vector2(520f, mobile ? 56f : 18f);
         sliderRect.anchoredPosition = new Vector2(0f, y);
 
         Image background = sliderRect.gameObject.AddComponent<Image>();
         background.color = new Color(0.16f, 0.18f, 0.23f, 1f);
+
+        RectTransform trackParent = sliderRect;
+        if (mobile)
+        {
+            background.color = new Color(0f, 0f, 0f, 0f);
+            RectTransform track = CreateRect("Track", sliderRect);
+            track.anchorMin = new Vector2(0f, 0.5f);
+            track.anchorMax = new Vector2(1f, 0.5f);
+            track.pivot = new Vector2(0.5f, 0.5f);
+            track.sizeDelta = new Vector2(0f, 22f);
+            track.anchoredPosition = Vector2.zero;
+            Image trackImage = track.gameObject.AddComponent<Image>();
+            trackImage.color = new Color(0.16f, 0.18f, 0.23f, 1f);
+            trackImage.raycastTarget = false;
+            trackParent = track;
+        }
 
         Slider slider = sliderRect.gameObject.AddComponent<Slider>();
         slider.minValue = min;
@@ -431,19 +473,21 @@ public class PauseMenuUI : MonoBehaviour
         slider.transition = Selectable.Transition.None;
         slider.navigation = new Navigation { mode = Navigation.Mode.None };
 
-        RectTransform fillArea = CreateRect("Fill Area", sliderRect);
+        RectTransform fillArea = CreateRect("Fill Area", trackParent);
         Stretch(fillArea);
         RectTransform fill = CreateRect("Fill", fillArea);
         Stretch(fill);
         Image fillImage = fill.gameObject.AddComponent<Image>();
         fillImage.color = new Color(0.35f, 0.75f, 0.45f, 1f);
+        if (mobile) fillImage.raycastTarget = false;
 
-        RectTransform handleArea = CreateRect("Handle Slide Area", sliderRect);
+        RectTransform handleArea = CreateRect("Handle Slide Area", trackParent);
         Stretch(handleArea);
         RectTransform handle = CreateRect("Handle", handleArea);
-        handle.sizeDelta = new Vector2(26f, 42f);
+        handle.sizeDelta = new Vector2(mobile ? 34f : 26f, mobile ? 44f : 42f);
         Image handleImage = handle.gameObject.AddComponent<Image>();
         handleImage.color = Color.white;
+        if (mobile) handleImage.raycastTarget = false;
 
         slider.fillRect = fill;
         slider.handleRect = handle;

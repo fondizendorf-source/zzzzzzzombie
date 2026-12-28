@@ -51,6 +51,7 @@ public class EconomyHUD : MonoBehaviour
     private Text repairButtonLabel;
     private Button upgradeButton;
     private Text upgradeButtonLabel;
+    private Button selectedCloseButton;
     private Text selectedMissingText;
 
     private int lastGold = int.MinValue;
@@ -249,7 +250,9 @@ public class EconomyHUD : MonoBehaviour
         }
         else
         {
-            label = Localization.T("Склад ур. " + tier + " • " + cost + " зол. (H)");
+            label = Localization.T(MobileBuild.IsMobile
+                ? "Склад ур. " + tier + " • " + cost + " зол."
+                : "Склад ур. " + tier + " • " + cost + " зол. (H)");
         }
 
         if (label != lastStorageLabel)
@@ -327,12 +330,16 @@ public class EconomyHUD : MonoBehaviour
         }
         else if (phaseLocked)
         {
-            repairButtonLabel.text = Localization.T("Ремонт: только между волнами");
+            repairButtonLabel.text = Localization.T(MobileBuild.IsMobile
+                ? "Ремонт: после волны"
+                : "Ремонт: только между волнами");
             repairButton.interactable = false;
         }
         else
         {
-            repairButtonLabel.text = Localization.T("Ремонт: " + repairCost + " зол. (R)");
+            repairButtonLabel.text = Localization.T(MobileBuild.IsMobile
+                ? "Ремонт: " + repairCost + " зол."
+                : "Ремонт: " + repairCost + " зол. (R)");
             repairButton.interactable = gold >= repairCost;
         }
         SetButtonTint(repairButton, repairButton.interactable);
@@ -345,12 +352,16 @@ public class EconomyHUD : MonoBehaviour
         }
         else if (phaseLocked)
         {
-            upgradeButtonLabel.text = Localization.T("Улучшение: только между волнами");
+            upgradeButtonLabel.text = Localization.T(MobileBuild.IsMobile
+                ? "Улучшение: после волны"
+                : "Улучшение: только между волнами");
             upgradeButton.interactable = false;
         }
         else
         {
-            upgradeButtonLabel.text = Localization.T("Улучшить: " + upgradeCost + " зол. (U)");
+            upgradeButtonLabel.text = Localization.T(MobileBuild.IsMobile
+                ? "Улучшить: " + upgradeCost + " зол."
+                : "Улучшить: " + upgradeCost + " зол. (U)");
             upgradeButton.interactable = gold >= upgradeCost;
         }
         SetButtonTint(upgradeButton, upgradeButton.interactable);
@@ -393,11 +404,12 @@ public class EconomyHUD : MonoBehaviour
         if (!force && placing == lastPlacing && waveLockedState == lastWaveLockedState) return;
         lastPlacing = placing;
         lastWaveLockedState = waveLockedState;
+        if (MobileBuild.IsMobile) hintText.fontSize = MobileHintFontSize();
 
         if (placing)
         {
             hintText.text = Localization.T(MobileBuild.IsMobile
-                ? "Тап по земле — поставить    •    Кнопки — повернуть    •    «ОТМЕНА» — убрать"
+                ? "Кнопки — повернуть    •    «ОТМЕНА» — убрать"
                 : "ЛКМ — поставить    •    Q / E — повернуть    •    ПКМ / Esc — отмена");
         }
         else if (waveLockedState == 1)
@@ -412,6 +424,12 @@ public class EconomyHUD : MonoBehaviour
                 ? "Джойстик — движение    •    Свайп — камера    •    «СТРОИТЬ» — постройки"
                 : "B — меню построек    •    1–6 — выбор    •    ПКМ — выбрать постройку    •    G — метка");
         }
+    }
+
+    private static int MobileHintFontSize()
+    {
+        float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 1.78f;
+        return aspect < 1.62f ? 22 : 26;
     }
 
     private void ShowToast(string message)
@@ -459,6 +477,13 @@ public class EconomyHUD : MonoBehaviour
         if (buildManager != null) buildManager.TryUpgradeSelected();
     }
 
+    private void OnCloseSelectedClicked()
+    {
+        if (buildManager == null) buildManager = BuildManager.Instance;
+        if (buildManager == null) buildManager = Object.FindFirstObjectByType<BuildManager>();
+        if (buildManager != null) buildManager.DeselectBuilding();
+    }
+
     // ---------- построение UI ----------
 
     private void Build()
@@ -483,11 +508,13 @@ public class EconomyHUD : MonoBehaviour
 
     private void BuildResourcePanel(Transform parent)
     {
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform panel = CreateRect("ResourcePanel", parent);
         panel.anchorMin = new Vector2(0f, 1f);
         panel.anchorMax = new Vector2(0f, 1f);
         panel.pivot = new Vector2(0f, 1f);
-        panel.sizeDelta = new Vector2(430f, 196f);
+        panel.sizeDelta = mobile ? new Vector2(560f, 236f) : new Vector2(430f, 196f);
         panel.anchoredPosition = new Vector2(20f, -20f);
 
         panel.gameObject.AddComponent<Image>().color = PanelColor;
@@ -497,10 +524,12 @@ public class EconomyHUD : MonoBehaviour
         stoneText = CreateResourceRow(panel, 2, new Color(0.78f, 0.82f, 0.9f));
 
         storageButton = CreatePanelButton(panel, "StorageButton", new Vector2(0f, 1f), new Vector2(0f, 1f),
-            new Vector2(16f, -140f), new Vector2(398f, 42f), 20, OnStorageClicked, out storageButtonLabel);
+            mobile ? new Vector2(16f, -138f) : new Vector2(16f, -140f),
+            mobile ? new Vector2(528f, 84f) : new Vector2(398f, 42f),
+            mobile ? 27 : 20, OnStorageClicked, out storageButtonLabel);
 
         // Кнопка меню построек для ПК (на телефоне есть экранная кнопка «СТРОИТЬ»).
-        if (!MobileBuild.IsMobile)
+        if (!mobile)
         {
             buildButton = CreatePanelButton(parent, "BuildButton", new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(20f, -226f), new Vector2(300f, 52f), 24, OnBuildClicked, out buildButtonLabel);
@@ -510,18 +539,20 @@ public class EconomyHUD : MonoBehaviour
 
     private Text CreateResourceRow(RectTransform panel, int index, Color color)
     {
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform row = CreateRect("Row" + index, panel);
         row.anchorMin = new Vector2(0f, 1f);
         row.anchorMax = new Vector2(1f, 1f);
         row.pivot = new Vector2(0.5f, 1f);
         row.offsetMin = new Vector2(0f, 0f);
         row.offsetMax = new Vector2(0f, 0f);
-        row.sizeDelta = new Vector2(-28f, 36f);
-        row.anchoredPosition = new Vector2(0f, -12f - index * 41f);
+        row.sizeDelta = new Vector2(-28f, mobile ? 40f : 36f);
+        row.anchoredPosition = new Vector2(0f, (mobile ? -8f : -12f) - index * 41f);
 
         Text text = row.gameObject.AddComponent<Text>();
         text.font = uiFont;
-        text.fontSize = 25;
+        text.fontSize = mobile ? 29 : 25;
         text.color = color;
         text.alignment = TextAnchor.MiddleLeft;
         text.fontStyle = FontStyle.Bold;
@@ -577,28 +608,81 @@ public class EconomyHUD : MonoBehaviour
 
     private void BuildSelectedPanel(Transform parent)
     {
+        bool mobile = MobileBuild.IsMobile;
+
         RectTransform panel = CreateRect("SelectedBuildingPanel", parent);
-        panel.anchorMin = new Vector2(1f, 1f);
-        panel.anchorMax = new Vector2(1f, 1f);
-        panel.pivot = new Vector2(1f, 1f);
-        panel.sizeDelta = new Vector2(460f, 252f);
-        panel.anchoredPosition = MobileBuild.IsMobile ? new Vector2(-20f, -166f) : new Vector2(-20f, -20f);
+        if (mobile)
+        {
+            // На телефоне панель выбранной постройки — сверху по центру,
+            // под подсказкой, с крупными кнопками в один ряд.
+            panel.anchorMin = new Vector2(0.5f, 1f);
+            panel.anchorMax = new Vector2(0.5f, 1f);
+            panel.pivot = new Vector2(0.5f, 1f);
+            panel.sizeDelta = new Vector2(860f, 270f);
+            panel.anchoredPosition = new Vector2(0f, -164f);
+        }
+        else
+        {
+            panel.anchorMin = new Vector2(1f, 1f);
+            panel.anchorMax = new Vector2(1f, 1f);
+            panel.pivot = new Vector2(1f, 1f);
+            panel.sizeDelta = new Vector2(460f, 252f);
+            panel.anchoredPosition = new Vector2(-20f, -20f);
+        }
         panel.gameObject.AddComponent<Image>().color = SelectedPanelColor;
         selectedPanel = panel.gameObject;
 
-        selectedNameText = CreatePanelText(panel, "Name", 24, FontStyle.Bold, Color.white,
-            new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -10f), new Vector2(424f, 34f));
-        selectedHpText = CreatePanelText(panel, "Hp", 20, FontStyle.Normal, new Color(0.85f, 0.92f, 0.82f),
-            new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -46f), new Vector2(424f, 28f));
+        if (mobile)
+        {
+            selectedNameText = CreatePanelText(panel, "Name", 34, FontStyle.Bold, Color.white,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -12f), new Vector2(736f, 44f));
+            selectedHpText = CreatePanelText(panel, "Hp", 26, FontStyle.Normal, new Color(0.85f, 0.92f, 0.82f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -58f), new Vector2(812f, 34f));
 
-        repairButton = CreatePanelButton(panel, "RepairButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0f, -84f), new Vector2(424f, 46f), 21, OnRepairClicked, out repairButtonLabel);
-        upgradeButton = CreatePanelButton(panel, "UpgradeButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0f, -136f), new Vector2(424f, 46f), 21, OnUpgradeClicked, out upgradeButtonLabel);
+            repairButton = CreatePanelButton(panel, "RepairButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(-205f, -102f), new Vector2(402f, 80f), 28, OnRepairClicked, out repairButtonLabel);
+            upgradeButton = CreatePanelButton(panel, "UpgradeButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(205f, -102f), new Vector2(402f, 80f), 28, OnUpgradeClicked, out upgradeButtonLabel);
 
-        selectedMissingText = CreatePanelText(panel, "Missing", 17, FontStyle.Normal, MissingColor,
-            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -188f), new Vector2(424f, 54f));
-        selectedMissingText.alignment = TextAnchor.UpperCenter;
+            selectedMissingText = CreatePanelText(panel, "Missing", 24, FontStyle.Normal, MissingColor,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -190f), new Vector2(812f, 66f));
+            selectedMissingText.alignment = TextAnchor.UpperCenter;
+
+            RectTransform closeRect = CreateRect("CloseButton", panel);
+            closeRect.anchorMin = new Vector2(1f, 1f);
+            closeRect.anchorMax = new Vector2(1f, 1f);
+            closeRect.pivot = new Vector2(1f, 1f);
+            closeRect.anchoredPosition = new Vector2(-18f, -14f);
+            closeRect.sizeDelta = new Vector2(68f, 68f);
+
+            Image closeImage = closeRect.gameObject.AddComponent<Image>();
+            closeImage.color = new Color(0.55f, 0.2f, 0.18f, 0.95f);
+            closeImage.raycastTarget = true;
+
+            selectedCloseButton = closeRect.gameObject.AddComponent<Button>();
+            selectedCloseButton.targetGraphic = closeImage;
+            selectedCloseButton.transition = Selectable.Transition.None;
+            selectedCloseButton.onClick.AddListener(OnCloseSelectedClicked);
+
+            Text closeLabel = CreateChildText(closeRect, 42, Color.white);
+            closeLabel.text = "×";
+        }
+        else
+        {
+            selectedNameText = CreatePanelText(panel, "Name", 24, FontStyle.Bold, Color.white,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -10f), new Vector2(424f, 34f));
+            selectedHpText = CreatePanelText(panel, "Hp", 20, FontStyle.Normal, new Color(0.85f, 0.92f, 0.82f),
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -46f), new Vector2(424f, 28f));
+
+            repairButton = CreatePanelButton(panel, "RepairButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -84f), new Vector2(424f, 46f), 21, OnRepairClicked, out repairButtonLabel);
+            upgradeButton = CreatePanelButton(panel, "UpgradeButton", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -136f), new Vector2(424f, 46f), 21, OnUpgradeClicked, out upgradeButtonLabel);
+
+            selectedMissingText = CreatePanelText(panel, "Missing", 17, FontStyle.Normal, MissingColor,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -188f), new Vector2(424f, 54f));
+            selectedMissingText.alignment = TextAnchor.UpperCenter;
+        }
 
         selectedPanel.SetActive(false);
     }
@@ -631,13 +715,13 @@ public class EconomyHUD : MonoBehaviour
         RectTransform hint = CreateRect("Hint", parent);
         if (MobileBuild.IsMobile)
         {
-            // На телефоне подсказка уходит под панель волн, чтобы не
-            // пересекаться с джойстиком и кнопками боя.
-            hint.anchorMin = new Vector2(0.5f, 1f);
-            hint.anchorMax = new Vector2(0.5f, 1f);
+            // На телефоне подсказка уходит под панель волн, правее панели
+            // ресурсов (левый отступ 600) и левее кнопки паузы (справа 170).
+            hint.anchorMin = new Vector2(0f, 1f);
+            hint.anchorMax = new Vector2(1f, 1f);
             hint.pivot = new Vector2(0.5f, 1f);
-            hint.sizeDelta = new Vector2(1500f, 32f);
-            hint.anchoredPosition = new Vector2(0f, -124f);
+            hint.sizeDelta = new Vector2(-770f, 32f);
+            hint.anchoredPosition = new Vector2(215f, -124f);
         }
         else
         {
@@ -650,7 +734,7 @@ public class EconomyHUD : MonoBehaviour
 
         hintText = hint.gameObject.AddComponent<Text>();
         hintText.font = uiFont;
-        hintText.fontSize = MobileBuild.IsMobile ? 26 : 21;
+        hintText.fontSize = MobileBuild.IsMobile ? MobileHintFontSize() : 21;
         hintText.alignment = TextAnchor.MiddleCenter;
         hintText.color = new Color(1f, 1f, 1f, MobileBuild.IsMobile ? 0.85f : 0.7f);
         hintText.raycastTarget = false;
@@ -672,8 +756,9 @@ public class EconomyHUD : MonoBehaviour
         toastRect.anchorMin = new Vector2(0.5f, 0f);
         toastRect.anchorMax = new Vector2(0.5f, 0f);
         toastRect.pivot = new Vector2(0.5f, 0f);
-        toastRect.sizeDelta = new Vector2(1100f, 48f);
-        toastRect.anchoredPosition = new Vector2(0f, 176f);
+        toastRect.sizeDelta = MobileBuild.IsMobile ? new Vector2(1020f, 64f) : new Vector2(1100f, 48f);
+        // На телефоне тост поднят над нижней подсказкой «Тап по земле — поставить».
+        toastRect.anchoredPosition = MobileBuild.IsMobile ? new Vector2(0f, 240f) : new Vector2(0f, 176f);
 
         toastText = toastRect.gameObject.AddComponent<Text>();
         toastText.font = uiFont;

@@ -122,13 +122,15 @@ public class WeaponBranchChoiceUI : MonoBehaviour
         panel = goCanvas.AddComponent<Image>();
         panel.color = PanelColor;
 
+        bool mobile = MobileBuild.IsMobile;
+
         var titleRect = CreateRect("Title", goCanvas.transform);
         titleRect.anchorMin = Vector2.zero; titleRect.anchorMax = Vector2.one;
         titleRect.pivot = new Vector2(0.5f, 0.5f);
-        titleRect.anchoredPosition = new Vector2(0f, 240f);
-        titleRect.sizeDelta = new Vector2(1200f, 80f);
+        titleRect.anchoredPosition = new Vector2(0f, mobile ? 372f : 240f);
+        titleRect.sizeDelta = new Vector2(1400f, mobile ? 90f : 80f);
         titleText = titleRect.gameObject.AddComponent<Text>();
-        titleText.font = uiFont; titleText.fontSize = 40; titleText.fontStyle = FontStyle.Bold;
+        titleText.font = uiFont; titleText.fontSize = mobile ? 44 : 40; titleText.fontStyle = FontStyle.Bold;
         titleText.alignment = TextAnchor.MiddleCenter; titleText.color = Color.white;
         titleText.supportRichText = true;
         titleText.text = "Выберите направление оружия";
@@ -136,14 +138,18 @@ public class WeaponBranchChoiceUI : MonoBehaviour
         var hintRect = CreateRect("Hint", goCanvas.transform);
         hintRect.anchorMin = Vector2.zero; hintRect.anchorMax = Vector2.one;
         hintRect.pivot = new Vector2(0.5f, 0.5f);
-        hintRect.anchoredPosition = new Vector2(0f, -330f);
-        hintRect.sizeDelta = new Vector2(1200f, 40f);
+        hintRect.anchoredPosition = new Vector2(0f, mobile ? -300f : -330f);
+        hintRect.sizeDelta = new Vector2(1400f, mobile ? 48f : 40f);
         hintText = hintRect.gameObject.AddComponent<Text>();
-        hintText.font = uiFont; hintText.fontSize = 20;
-        hintText.alignment = TextAnchor.MiddleCenter; hintText.color = new Color(1f, 1f, 1f, 0.7f);
+        hintText.font = uiFont; hintText.fontSize = mobile ? 26 : 20;
+        hintText.alignment = TextAnchor.MiddleCenter; hintText.color = new Color(1f, 1f, 1f, mobile ? 0.82f : 0.7f);
         hintText.supportRichText = true;
-        hintText.text = "Клавиши 1–4 или кнопки на экране  •  ветка фиксируется на весь забег";
+        hintText.text = mobile
+            ? "Коснись направления  •  ветка фиксируется на весь забег"
+            : "Клавиши 1–4 или кнопки на экране  •  ветка фиксируется на весь забег";
 
+        // ПК: четыре широкие строки сверху вниз. Телефон: сетка 2x2 крупными
+        // карточками, чтобы подсказка и заголовок не наезжали на кнопки.
         float startY = 112f;
         float step = -128f;
         string[][] data = new string[][]
@@ -160,17 +166,29 @@ public class WeaponBranchChoiceUI : MonoBehaviour
             var b = CreateRect("BranchBtn" + i, goCanvas.transform);
             b.anchorMin = new Vector2(0.5f, 0.5f); b.anchorMax = new Vector2(0.5f, 0.5f);
             b.pivot = new Vector2(0.5f, 0.5f);
-            b.anchoredPosition = new Vector2(0f, startY + i * step);
-            b.sizeDelta = new Vector2(940f, 104f);
+            if (mobile)
+            {
+                b.anchoredPosition = new Vector2(i % 2 == 0 ? -450f : 450f, i < 2 ? 150f : -60f);
+                b.sizeDelta = new Vector2(860f, 180f);
+            }
+            else
+            {
+                b.anchoredPosition = new Vector2(0f, startY + i * step);
+                b.sizeDelta = new Vector2(940f, 104f);
+            }
 
             var bg = b.gameObject.AddComponent<Image>();
             bg.color = ButtonColor;
 
-            var lbl = CreateText(b, "Label", new Vector2(0f, 24f), new Vector2(900f, 36f), 26, FontStyle.Bold, TextAnchor.MiddleCenter, Color.white);
-            lbl.text = data[i][0] + "   " + data[i][1];
+            var lbl = mobile
+                ? CreateText(b, "Label", new Vector2(0f, 34f), new Vector2(820f, 46f), 34, FontStyle.Bold, TextAnchor.MiddleCenter, Color.white)
+                : CreateText(b, "Label", new Vector2(0f, 24f), new Vector2(900f, 36f), 26, FontStyle.Bold, TextAnchor.MiddleCenter, Color.white);
+            lbl.text = mobile ? data[i][1] : data[i][0] + "   " + data[i][1];
             buttonLabels.Add(lbl);
 
-            var desc = CreateText(b, "Desc", new Vector2(0f, -22f), new Vector2(880f, 52f), 16, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.85f, 0.9f, 1f));
+            var desc = mobile
+                ? CreateText(b, "Desc", new Vector2(0f, -28f), new Vector2(820f, 96f), 22, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.85f, 0.9f, 1f))
+                : CreateText(b, "Desc", new Vector2(0f, -22f), new Vector2(880f, 52f), 16, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.85f, 0.9f, 1f));
             desc.horizontalOverflow = HorizontalWrapMode.Wrap;
             desc.verticalOverflow = VerticalWrapMode.Overflow;
             desc.text = data[i][2];

@@ -49,10 +49,17 @@ public class BuildRadialMenu : MonoBehaviour
     private Text centerResources;
     private Text closeLabel;
     private Text hintLabel;
+    private Text mobileResourcesText;
+    private Text mobileMessageText;
 
     private BuildRadialSector[] sectorGraphics;
     private Text[] sectorNames;
     private Text[] sectorCosts;
+    private Text[] sectorMissing;
+    private Text[] sectorZone;
+    private Text[] sectorPhase;
+    private Image[] mobileCardBackgrounds;
+    private string mobileMessage = string.Empty;
 
     private BuildManager buildManager;
     private bool isOpen;
@@ -67,6 +74,7 @@ public class BuildRadialMenu : MonoBehaviour
     private int lastWoodCap = int.MinValue;
     private int lastStoneCap = int.MinValue;
     private int lastTier = int.MinValue;
+    private int lastWaveLocked = -1;
 
     public static bool IsOpen => instance != null && instance.isOpen;
 
@@ -133,6 +141,14 @@ public class BuildRadialMenu : MonoBehaviour
 
         if (isOpen)
         {
+            // Экран награды за волну перекрывает меню построек — закрываем его,
+            // чтобы после выбора награды меню не оставалось открытым под ним.
+            if (UpgradeUI.IsOpen)
+            {
+                CloseInternal();
+                return;
+            }
+
             AnimateOpen();
             RefreshSectors();
 
@@ -151,7 +167,10 @@ public class BuildRadialMenu : MonoBehaviour
 
             if (TrySelectHotkey()) return;
 
-            if (Input.GetMouseButtonUp(0) && !IsPointerOverWheel())
+            // На телефоне меню закрывается тапом по фону (кнопка на Overlay),
+            // а не по отпусканию касания: иначе меню тут же закрывалось бы
+            // тем же тапом, которым игрок нажал экранную кнопку «СТРОИТЬ».
+            if (!MobileBuild.IsMobile && Input.GetMouseButtonUp(0) && !IsPointerOverWheel())
             {
                 pendingOutsideClose = true;
             }
@@ -202,6 +221,9 @@ public class BuildRadialMenu : MonoBehaviour
         lastWoodCap = int.MinValue;
         lastStoneCap = int.MinValue;
         lastTier = int.MinValue;
+        lastWaveLocked = -1;
+        mobileMessage = string.Empty;
+        if (mobileMessageText != null) mobileMessageText.text = string.Empty;
 
         root.SetActive(true);
         if (canvasGroup != null) canvasGroup.alpha = 0f;
@@ -282,25 +304,57 @@ public class BuildRadialMenu : MonoBehaviour
 
     private void AnimateOpen()
     {
-        if (canvasGroup == null || wheel == null) return;
+        if (canvasGroup == null) return;
 
         float t = Mathf.Clamp01((Time.unscaledTime - openTime) / OpenDuration);
 
         if (t >= 1f)
         {
             canvasGroup.alpha = 1f;
-            wheel.localScale = Vector3.one;
+            if (wheel != null) wheel.localScale = Vector3.one;
             return;
         }
 
         float eased = 1f - Mathf.Pow(1f - t, 3f);
         canvasGroup.alpha = eased;
-        wheel.localScale = Vector3.one * Mathf.Lerp(0.92f, 1f, eased);
+        if (wheel != null) wheel.localScale = Vector3.one * Mathf.Lerp(0.92f, 1f, eased);
+    }
+
+    private void ChooseMobileCard(BuildManager.BuildingType type)
+    {
+        if (!isOpen) return;
+
+        ResolveBuildManager();
+        if (buildManager == null) return;
+
+        if (!buildManager.CanPlaceDuringCurrentPhase(type))
+        {
+            // Фаза волны: показываем сообщение прямо в меню и не закрываем его.
+            ShowMobileMessage(Localization.T(buildManager.WavePlacementDeniedMessage));
+            buildManager.NotifyWavePlacementDenied();
+            return;
+        }
+
+        Choose(type);
+    }
+
+    private void ShowMobileMessage(string message)
+    {
+        mobileMessage = message ?? string.Empty;
+        if (mobileMessageText != null) mobileMessageText.text = mobileMessage;
     }
 
     private void RefreshSectors(bool force = false)
     {
-        if (buildManager == null || sectorNames == null) return;
+        if (buildManager == null) return;
+
+        if (MobileBuild.IsMobile)
+        {
+            RefreshMobileCards(force);
+            return;
+        }
+
+        if (sectorNames == null) return;
 
         EconomyManager economy = EconomyManager.Instance;
         int gold = economy != null ? economy.Gold : 0;
@@ -378,10 +432,112 @@ public class BuildRadialMenu : MonoBehaviour
         }
     }
 
+    private void RefreshMobileCards(bool force)
+    {
+        EconomyManager economy = EconomyManager.Instance;
+        int gold = economy != null ? economy.Gold : 0;
+        int wood = economy != null ? economy.Wood : 0;
+        int stone = economy != null ? economy.Stone : 0;
+        int woodCap = economy != null ? economy.WoodCap : 0;
+        int stoneCap = economy != null ? economy.StoneCap : 0;
+        int tier = economy != null ? economy.StorageTier : 0;
+        int waveLocked = buildManager.IsWaveActiveNow ? 1 : 0;
+
+        bool languageChanged = lastLanguageVersion != Localization.Version;
+        bool resourcesChanged = gold != lastGold || wood != lastWood || stone != lastStone ||
+                                woodCap != lastWoodCap || stoneCap != lastStoneCap || tier != lastTier ||
+                                waveLocked != lastWaveLocked;
+        bool selectionChanged = lastSelected != (int)buildManager.CurrentType;
+
+        if (!force && !languageChanged && !resourcesChanged && !selectionChanged) return;
+
+        if (waveLocked != lastWaveLocked && lastWaveLocked != -1)
+        {
+            ShowMobileMessage(string.Empty);
+        }
+
+        lastLanguageVersion = Localization.Version;
+        lastGold = gold;
+        lastWood = wood;
+        lastStone = stone;
+        lastWoodCap = woodCap;
+        lastStoneCap = stoneCap;
+        lastTier = tier;
+        lastWaveLocked = waveLocked;
+        lastSelected = (int)buildManager.CurrentType;
+
+        int count = BuildManager.BuildingTypeCount;
+        for (int i = 0; i < count; i++)
+        {
+            BuildManager.BuildingType type = (BuildManager.BuildingType)i;
+            bool affordable = buildManager.CanAfford(type);
+            bool selected = buildManager.CurrentType == type;
+            bool lockedByPhase = !buildManager.CanPlaceDuringCurrentPhase(type);
+
+            if (sectorNames[i] != null)
+            {
+                sectorNames[i].text = Localization.T(buildManager.GetDisplayName(type));
+            }
+
+            if (sectorCosts[i] != null)
+            {
+                sectorCosts[i].text = Localization.T(buildManager.GetCostText(type));
+                sectorCosts[i].color = affordable ? AffordableCost : UnaffordableCost;
+            }
+
+            if (sectorMissing != null && sectorMissing[i] != null)
+            {
+                string missingText = buildManager.GetMissingResourcesText(type);
+                bool hasMissing = !affordable && !string.IsNullOrEmpty(missingText);
+                sectorMissing[i].text = hasMissing
+                    ? Localization.T("Не хватает: ") + Localization.T(missingText)
+                    : string.Empty;
+            }
+
+            if (sectorZone != null && sectorZone[i] != null)
+            {
+                string zoneText = buildManager.GetZoneRequirementText(type);
+                sectorZone[i].text = string.IsNullOrEmpty(zoneText) ? string.Empty : Localization.T(zoneText);
+            }
+
+            if (sectorPhase != null && sectorPhase[i] != null)
+            {
+                sectorPhase[i].text = lockedByPhase
+                    ? Localization.T("Только между волнами")
+                    : Localization.T("Можно строить");
+                sectorPhase[i].color = lockedByPhase ? UnaffordableCost : AffordableCost;
+            }
+
+            if (mobileCardBackgrounds != null && mobileCardBackgrounds[i] != null)
+            {
+                mobileCardBackgrounds[i].color = selected
+                    ? SelectedSector
+                    : lockedByPhase ? UnaffordableSector
+                    : affordable ? AffordableSector : UnaffordableSector;
+            }
+        }
+
+        if (mobileResourcesText != null)
+        {
+            string storageLine = economy == null
+                ? ""
+                : (economy.StorageAtMaxTier
+                    ? Localization.T("Склад: макс. ур. ") + tier
+                    : Localization.T("Склад ур. ") + tier + " • " + economy.GetStorageUpgradeCost() + Localization.T(" зол."));
+            mobileResourcesText.text = Localization.T("Золото: ") + gold +
+                                       "    " + Localization.T("Дерево: ") + wood + "/" + woodCap +
+                                       "    " + Localization.T("Камень: ") + stone + "/" + stoneCap +
+                                       (string.IsNullOrEmpty(storageLine) ? "" : "    " + storageLine);
+        }
+
+        if (hintLabel != null) hintLabel.text = Localization.T(GetHintText());
+        if (mobileMessageText != null) mobileMessageText.text = mobileMessage;
+    }
+
     private static string GetHintText()
     {
         return MobileBuild.IsMobile
-            ? "Коснись постройки    •    Центр — закрыть"
+            ? "Коснись постройки    •    Тап вне карточек — закрыть"
             : "ЛКМ — выбрать    •    1–6 — быстрый выбор    •    B / Esc / ПКМ — закрыть";
     }
 
@@ -418,9 +574,34 @@ public class BuildRadialMenu : MonoBehaviour
         RectTransform overlay = CreateRect("Overlay", root.transform);
         Stretch(overlay);
         Image overlayImage = overlay.gameObject.AddComponent<Image>();
-        overlayImage.color = OverlayColor;
+        // На телефоне фон почти непрозрачный: сквозь полупрозрачный оверлей
+        // просвечивали панели HUD и накладывались на заголовок и ресурсы меню.
+        overlayImage.color = MobileBuild.IsMobile
+            ? new Color(0.04f, 0.055f, 0.08f, 0.94f)
+            : OverlayColor;
         overlayImage.raycastTarget = true;
 
+        if (MobileBuild.IsMobile)
+        {
+            Button overlayButton = overlay.gameObject.AddComponent<Button>();
+            overlayButton.targetGraphic = overlayImage;
+            overlayButton.transition = Selectable.Transition.None;
+            overlayButton.onClick.AddListener(CloseInternal);
+
+            BuildMobileGrid();
+        }
+        else
+        {
+            BuildDesktopWheel();
+        }
+
+        BuildHint();
+
+        root.SetActive(false);
+    }
+
+    private void BuildDesktopWheel()
+    {
         RectTransform wheelRect = CreateRect("Wheel", root.transform);
         Place(wheelRect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
             new Vector2(800f, 800f), Vector2.zero);
@@ -487,9 +668,124 @@ public class BuildRadialMenu : MonoBehaviour
         }
 
         BuildCenter();
-        BuildHint();
+    }
 
-        root.SetActive(false);
+    private void BuildMobileGrid()
+    {
+        int count = BuildManager.BuildingTypeCount;
+        sectorNames = new Text[count];
+        sectorCosts = new Text[count];
+        sectorMissing = new Text[count];
+        sectorZone = new Text[count];
+        sectorPhase = new Text[count];
+        mobileCardBackgrounds = new Image[count];
+
+        Text title = CreateText(root.transform, "MobileTitle", "ПОСТРОЙКИ", 40, Color.white, TextAnchor.MiddleLeft);
+        title.fontStyle = FontStyle.Bold;
+        title.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(700f, 52f), new Vector2(28f, -14f));
+
+        mobileResourcesText = CreateText(root.transform, "MobileResources", "", 28,
+            new Color(0.9f, 0.95f, 1f, 0.95f), TextAnchor.MiddleLeft);
+        mobileResourcesText.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Place(mobileResourcesText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(1800f, 42f), new Vector2(28f, -66f));
+
+        RectTransform closeRect = CreateRect("MobileCloseButton", root.transform);
+        Place(closeRect, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(80f, 80f), new Vector2(-24f, -14f));
+        Image closeImage = closeRect.gameObject.AddComponent<Image>();
+        closeImage.color = new Color(0.68f, 0.22f, 0.19f, 0.95f);
+        closeImage.raycastTarget = true;
+        Button mobileClose = closeRect.gameObject.AddComponent<Button>();
+        mobileClose.targetGraphic = closeImage;
+        mobileClose.transition = Selectable.Transition.None;
+        mobileClose.onClick.AddListener(CloseInternal);
+        Text closeText = CreateText(closeRect, "Label", "×", 46, Color.white, TextAnchor.MiddleCenter);
+        closeText.fontStyle = FontStyle.Bold;
+        Stretch(closeText.rectTransform);
+
+        // 2 ряда по 3 карточки: в альбомной ориентации это крупные
+        // читаемые кнопки между заголовком и подсказкой.
+        const float cardWidth = 550f;
+        const float cardHeight = 232f;
+        const float gapX = 24f;
+        const float gapY = 24f;
+
+        for (int i = 0; i < count; i++)
+        {
+            int col = i % 3;
+            int row = i / 3;
+            float x = (col - 1) * (cardWidth + gapX);
+            float y = (row == 0 ? 1f : -1f) * (cardHeight + gapY) * 0.5f;
+
+            RectTransform card = CreateRect("Card" + i, root.transform);
+            Place(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(cardWidth, cardHeight), new Vector2(x, y));
+
+            Image background = card.gameObject.AddComponent<Image>();
+            background.color = AffordableSector;
+            background.raycastTarget = true;
+            mobileCardBackgrounds[i] = background;
+
+            Button button = card.gameObject.AddComponent<Button>();
+            button.targetGraphic = background;
+            button.transition = Selectable.Transition.ColorTint;
+            ColorBlock colors = ColorBlock.defaultColorBlock;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(0.9f, 0.95f, 0.9f, 1f);
+            colors.pressedColor = new Color(0.78f, 0.82f, 0.78f, 1f);
+            colors.selectedColor = Color.white;
+            colors.disabledColor = new Color(0.5f, 0.5f, 0.5f, 1f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.06f;
+            button.colors = colors;
+            Navigation navigation = button.navigation;
+            navigation.mode = Navigation.Mode.None;
+            button.navigation = navigation;
+
+            BuildManager.BuildingType type = (BuildManager.BuildingType)i;
+            button.onClick.AddListener(() => ChooseMobileCard(type));
+
+            Text name = CreateText(card, "Name", "", 31, NameColor, TextAnchor.MiddleLeft);
+            name.fontStyle = FontStyle.Bold;
+            Place(name.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(cardWidth - 32f, 42f), new Vector2(16f, -10f));
+            sectorNames[i] = name;
+
+            Text cost = CreateText(card, "Cost", "", 26, AffordableCost, TextAnchor.MiddleLeft);
+            cost.fontStyle = FontStyle.Bold;
+            Place(cost.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(cardWidth - 32f, 34f), new Vector2(16f, -54f));
+            sectorCosts[i] = cost;
+
+            Text missing = CreateText(card, "Missing", "", 22, UnaffordableCost, TextAnchor.MiddleLeft);
+            Place(missing.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(cardWidth - 32f, 30f), new Vector2(16f, -89f));
+            sectorMissing[i] = missing;
+
+            Text zone = CreateText(card, "Zone", "", 22, NoteColor, TextAnchor.MiddleLeft);
+            Place(zone.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(cardWidth - 32f, 30f), new Vector2(16f, -121f));
+            sectorZone[i] = zone;
+
+            Text phase = CreateText(card, "Phase", "", 24, AffordableCost, TextAnchor.MiddleLeft);
+            phase.fontStyle = FontStyle.Bold;
+            Place(phase.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(cardWidth - 32f, 36f), new Vector2(16f, -170f));
+            sectorPhase[i] = phase;
+        }
+
+        mobileMessageText = CreateText(root.transform, "MobileMessage", "", 28,
+            new Color(1f, 0.82f, 0.35f, 1f), TextAnchor.MiddleCenter);
+        mobileMessageText.fontStyle = FontStyle.Bold;
+        mobileMessageText.horizontalOverflow = HorizontalWrapMode.Overflow;
+        Outline messageOutline = mobileMessageText.gameObject.AddComponent<Outline>();
+        messageOutline.effectColor = new Color(0f, 0f, 0f, 0.85f);
+        messageOutline.effectDistance = new Vector2(2f, -2f);
+        Place(mobileMessageText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(1600f, 44f), new Vector2(0f, 70f));
     }
 
     private void BuildCenter()
@@ -536,12 +832,14 @@ public class BuildRadialMenu : MonoBehaviour
 
     private void BuildHint()
     {
+        bool mobile = MobileBuild.IsMobile;
         hintLabel = CreateText(root.transform, "Hint", Localization.T(GetHintText()),
-            MobileBuild.IsMobile ? 24 : 21,
-            new Color(1f, 1f, 1f, 0.82f), TextAnchor.MiddleCenter);
+            mobile ? 28 : 21,
+            new Color(1f, 1f, 1f, mobile ? 0.85f : 0.82f), TextAnchor.MiddleCenter);
         hintLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
         Place(hintLabel.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(1500f, 44f), new Vector2(0f, 48f));
+            new Vector2(mobile ? 1700f : 1500f, mobile ? 46f : 44f),
+            new Vector2(0f, mobile ? 16f : 48f));
 
         Outline outline = hintLabel.gameObject.AddComponent<Outline>();
         outline.effectColor = new Color(0f, 0f, 0f, 0.85f);
