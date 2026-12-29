@@ -8,7 +8,8 @@ using UnityEngine.EventSystems;
 public class MobileTouchArea : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
 {
     private const float TapDistance = 18f;
-    private const float LookSensitivity = 0.18f;
+    private const float LookSensitivityX = 0.23f;
+    private const float LookSensitivityY = 0.18f;
 
     private int activePointer = -1;
     private float dragDistance;
@@ -32,7 +33,8 @@ public class MobileTouchArea : MonoBehaviour, IPointerDownHandler, IDragHandler,
         bool placing = BuildManager.Instance != null && BuildManager.Instance.IsPlacing;
         if (!placing)
         {
-            MobileInput.AddLook(eventData.delta * LookSensitivity);
+            MobileInput.AddLook(new Vector2(eventData.delta.x * LookSensitivityX,
+                eventData.delta.y * LookSensitivityY));
         }
     }
 
