@@ -33,6 +33,8 @@ public class PlayerController : MonoBehaviour
     private float attackLockUntil;
     private float bowCooldown = 0.72f;
     private bool mobileAttackHeldLastFrame;
+    private bool attackFacingLocked;
+    private float attackFacingLockUntil;
 
     private int comboStepIndex;
     private float lastComboAttackTime = -999f;
@@ -109,6 +111,8 @@ public class PlayerController : MonoBehaviour
             if (attackPressed && canMove && Time.time >= nextAttackTime)
             {
                 FaceCameraForward();
+                attackFacingLocked = true;
+                attackFacingLockUntil = Time.time + 1.4f;
                 BeginAttack();
             }
 
@@ -131,6 +135,8 @@ public class PlayerController : MonoBehaviour
             {
                 // Удар направлен туда, куда смотрит камера.
                 FaceCameraForward();
+                attackFacingLocked = true;
+                attackFacingLockUntil = Time.time + 1.1f;
                 BeginAttack();
             }
         }
@@ -138,6 +144,8 @@ public class PlayerController : MonoBehaviour
         {
             // Удар направлен туда, куда смотрит камера.
             FaceCameraForward();
+            attackFacingLocked = true;
+            attackFacingLockUntil = Time.time + 1.1f;
             BeginAttack();
         }
     }
@@ -155,6 +163,7 @@ public class PlayerController : MonoBehaviour
         if (meleeWeapon == null || !meleeWeapon.IsRangedDrawActive) return;
 
         meleeWeapon.ReleaseRangedAttack();
+        attackFacingLocked = false;
         nextAttackTime = Time.time + Mathf.Max(0.1f, bowCooldown);
     }
 
@@ -163,6 +172,7 @@ public class PlayerController : MonoBehaviour
         if (meleeWeapon != null && meleeWeapon.IsRangedDrawActive)
         {
             meleeWeapon.CancelRangedAttack();
+            attackFacingLocked = false;
         }
     }
 
@@ -336,7 +346,11 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        RotateTowardsMovement(moveDirection, isMoving);
+        if (attackFacingLocked && Time.time >= attackFacingLockUntil)
+            attackFacingLocked = false;
+
+        if (!attackFacingLocked)
+            RotateTowardsMovement(moveDirection, isMoving);
 
         float speed01 = isMoving ? (isRunning ? 1f : 0.5f) : 0f;
         UpdateAnimation(speed01, isRunning);
@@ -437,6 +451,7 @@ public class PlayerController : MonoBehaviour
     public void AnimationEvent_EndAttack()
     {
         canMove = true;
+        attackFacingLocked = false;
 
         if (meleeWeapon != null && !meleeWeapon.ranged) meleeWeapon.EndAttackWindow();
 

@@ -58,7 +58,9 @@ public class MobileControls : MonoBehaviour
     private Text buildButtonLabel;
     private RectTransform rotateLeftButton;
     private RectTransform rotateRightButton;
+    private RectTransform placeButton;
     private RectTransform cancelButton;
+    private RectTransform aimReticle;
     private Text placingHint;
     private RectTransform markButton;
     private Text markButtonLabel;
@@ -124,6 +126,16 @@ public class MobileControls : MonoBehaviour
         if (instance == this) instance = null;
     }
 
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus) MobileInput.Reset();
+    }
+
+    private void OnApplicationPause(bool paused)
+    {
+        if (paused) MobileInput.Reset();
+    }
+
     private void Update()
     {
         bool portrait = Screen.height > Screen.width;
@@ -166,8 +178,12 @@ public class MobileControls : MonoBehaviour
         SetVisible(weaponButton, !branchPending && !placing && !modal);
         SetVisible(rotateLeftButton, placing);
         SetVisible(rotateRightButton, placing);
+        SetVisible(placeButton, placing);
         SetVisible(cancelButton, placing);
         SetVisible(placingHint != null ? placingHint.rectTransform : null, placing);
+        bool rangedAim = (weaponSystem != null && weaponSystem.AttackStyle == PlayerAnimation.AttackStyle.Bow) ||
+                         (knifeSystem != null && knifeSystem.Knives > 0);
+        SetVisible(aimReticle, !placing && !modal && rangedAim);
 
         if (weaponModalOpen && (weaponSystem == null || weaponSystem.NeedsBranchChoice))
         {
@@ -247,6 +263,7 @@ public class MobileControls : MonoBehaviour
         BuildJoystick(controlsCanvas.transform);
         BuildActionButtons(controlsCanvas.transform);
         BuildPlacementButtons(controlsCanvas.transform);
+        BuildAimReticle(controlsCanvas.transform);
 
         modalCanvas = CreateCanvas("MobileModalCanvas", 450);
         BuildWeaponModal(modalCanvas.transform);
@@ -336,7 +353,7 @@ public class MobileControls : MonoBehaviour
             DarkButton, "II", 34, PauseMenuUI.Show);
         pause.GetComponent<Image>().sprite = GetCircleSprite();
 
-        placingHint = CreateText(parent, "PlacingHint", "Тап по земле — поставить",
+        placingHint = CreateText(parent, "PlacingHint", "Тап — поставить • Перетащи призрак и нажми ПОСТАВИТЬ",
             32, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
         Place(placingHint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
             new Vector2(1300f, 64f), new Vector2(0f, 168f));
@@ -358,6 +375,11 @@ public class MobileControls : MonoBehaviour
             GrayButton, "ВПРАВО", 28, () => RotatePlacement(1));
         rotateRightButton = right.GetComponent<RectTransform>();
 
+        Button place = CreateButton(parent, "PlaceButton", new Vector2(260f, 112f),
+            new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-590f, 30f),
+            GreenButton, "ПОСТАВИТЬ", 28, ConfirmPlacement);
+        placeButton = place.GetComponent<RectTransform>();
+
         Button cancel = CreateButton(parent, "CancelButton", new Vector2(260f, 112f),
             new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f),
             RedButton, "ОТМЕНА", 28, CancelPlacement);
@@ -365,8 +387,42 @@ public class MobileControls : MonoBehaviour
 
         rotateLeftButton.gameObject.SetActive(false);
         rotateRightButton.gameObject.SetActive(false);
+        placeButton.gameObject.SetActive(false);
         cancelButton.gameObject.SetActive(false);
         placingHint.gameObject.SetActive(false);
+    }
+
+    /// <summary>Центральный прицел совпадает с точкой, по которой рассчитываются стрелы и метательные ножи.</summary>
+    private void BuildAimReticle(Transform parent)
+    {
+        RectTransform root = CreateRect("RangedAimReticle", parent);
+        Place(root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(38f, 38f), Vector2.zero);
+        aimReticle = root;
+
+        Color reticleColor = new Color(1f, 1f, 1f, 0.9f);
+        RectTransform horizontal = CreateRect("Horizontal", root);
+        Place(horizontal, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(28f, 3f), Vector2.zero);
+        Image horizontalImage = horizontal.gameObject.AddComponent<Image>();
+        horizontalImage.color = reticleColor;
+        horizontalImage.raycastTarget = false;
+
+        RectTransform vertical = CreateRect("Vertical", root);
+        Place(vertical, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(3f, 28f), Vector2.zero);
+        Image verticalImage = vertical.gameObject.AddComponent<Image>();
+        verticalImage.color = reticleColor;
+        verticalImage.raycastTarget = false;
+
+        RectTransform center = CreateRect("Center", root);
+        Place(center, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(5f, 5f), Vector2.zero);
+        Image centerImage = center.gameObject.AddComponent<Image>();
+        centerImage.color = new Color(0.12f, 0.95f, 0.48f, 0.98f);
+        centerImage.raycastTarget = false;
+
+        root.gameObject.SetActive(false);
     }
 
     private void BuildWeaponModal(Transform parent)
@@ -580,6 +636,12 @@ public class MobileControls : MonoBehaviour
     private void RotatePlacement(int direction)
     {
         if (buildManager != null) buildManager.RotatePlacement(direction);
+    }
+
+    private void ConfirmPlacement()
+    {
+        if (buildManager == null) buildManager = BuildManager.Instance;
+        if (buildManager != null) buildManager.ConfirmMobilePlacement();
     }
 
     private void CancelPlacement()
