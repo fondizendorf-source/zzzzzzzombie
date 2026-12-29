@@ -536,6 +536,17 @@ public class BuildManager : MonoBehaviour
         RotateGhost(direction >= 0 ? rotationStep : -rotationStep);
     }
 
+    /// <summary>Подтверждение установки отдельной экранной кнопкой на телефоне.</summary>
+    public void ConfirmMobilePlacement()
+    {
+        if (!MobileBuild.IsMobile || !isPlacing) return;
+
+        if (hasLastGhostScreen)
+            UpdateGhost(ClampScreenPosition(lastGhostScreen));
+
+        TryPlaceAtGhost();
+    }
+
     private void UpdateGhost()
     {
         UpdateGhost(Input.mousePosition);
