@@ -125,6 +125,16 @@ public class MobileControls : MonoBehaviour
         if (instance == this) instance = null;
     }
 
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus) MobileInput.Reset();
+    }
+
+    private void OnApplicationPause(bool paused)
+    {
+        if (paused) MobileInput.Reset();
+    }
+
     private void Update()
     {
         bool portrait = Screen.height > Screen.width;
@@ -338,7 +348,7 @@ public class MobileControls : MonoBehaviour
             DarkButton, "II", 34, PauseMenuUI.Show);
         pause.GetComponent<Image>().sprite = GetCircleSprite();
 
-        placingHint = CreateText(parent, "PlacingHint", "Перетащи призрак • ПОСТАВИТЬ — подтвердить",
+        placingHint = CreateText(parent, "PlacingHint", "Тап — поставить • Перетащи призрак и нажми ПОСТАВИТЬ",
             32, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
         Place(placingHint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
             new Vector2(1300f, 64f), new Vector2(0f, 168f));
