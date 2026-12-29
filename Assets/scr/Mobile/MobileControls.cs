@@ -60,6 +60,7 @@ public class MobileControls : MonoBehaviour
     private RectTransform rotateRightButton;
     private RectTransform placeButton;
     private RectTransform cancelButton;
+    private RectTransform aimReticle;
     private Text placingHint;
     private RectTransform markButton;
     private Text markButtonLabel;
@@ -180,6 +181,9 @@ public class MobileControls : MonoBehaviour
         SetVisible(placeButton, placing);
         SetVisible(cancelButton, placing);
         SetVisible(placingHint != null ? placingHint.rectTransform : null, placing);
+        bool rangedAim = (weaponSystem != null && weaponSystem.AttackStyle == PlayerAnimation.AttackStyle.Bow) ||
+                         (knifeSystem != null && knifeSystem.Knives > 0);
+        SetVisible(aimReticle, !placing && !modal && rangedAim);
 
         if (weaponModalOpen && (weaponSystem == null || weaponSystem.NeedsBranchChoice))
         {
@@ -259,6 +263,7 @@ public class MobileControls : MonoBehaviour
         BuildJoystick(controlsCanvas.transform);
         BuildActionButtons(controlsCanvas.transform);
         BuildPlacementButtons(controlsCanvas.transform);
+        BuildAimReticle(controlsCanvas.transform);
 
         modalCanvas = CreateCanvas("MobileModalCanvas", 450);
         BuildWeaponModal(modalCanvas.transform);
@@ -385,6 +390,42 @@ public class MobileControls : MonoBehaviour
         placeButton.gameObject.SetActive(false);
         cancelButton.gameObject.SetActive(false);
         placingHint.gameObject.SetActive(false);
+    }
+
+    /// <summary>Центральный прицел совпадает с точкой, по которой рассчитываются стрелы и метательные ножи.</summary>
+    private void BuildAimReticle(Transform parent)
+    {
+        RectTransform root = CreateRect("RangedAimReticle", parent);
+        Place(root, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(38f, 38f), Vector2.zero);
+        aimReticle = root;
+
+        Color reticleColor = new Color(1f, 1f, 1f, 0.9f);
+        RectTransform horizontal = CreateRect("Horizontal", root);
+        Place(horizontal, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(28f, 3f), Vector2.zero);
+        Image horizontalImage = horizontal.gameObject.AddComponent<Image>();
+        horizontalImage.color = reticleColor;
+        horizontalImage.raycastTarget = false;
+
+        RectTransform vertical = CreateRect("Vertical", root);
+        Place(vertical, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(3f, 28f), Vector2.zero);
+        Image verticalImage = vertical.gameObject.AddComponent<Image>();
+        verticalImage.color = reticleColor;
+        verticalImage.raycastTarget = false;
+
+        RectTransform center = CreateRect("Center", root);
+        Place(center, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(5f, 5f), Vector2.zero);
+        Image centerImage = center.gameObject.AddComponent<Image>();
+        centerImage.color = new Color(0.12f, 0.95f, 0.48f, 0.98f);
+        centerImage.raycastTarget = false;
+
+        Outline outline = root.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.8f);
+        outline.effectDistance = new Vector2(1.5f, -1.5f);
+        root.gameObject.SetActive(false);
     }
 
     private void BuildWeaponModal(Transform parent)
