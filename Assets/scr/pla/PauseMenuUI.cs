@@ -40,6 +40,8 @@ public class PauseMenuUI : MonoBehaviour
     private Text hintText;
     private Text resolutionValue;
     private Text modeValue;
+    private Text layoutValue;
+    private Text layoutHint;
     private Button rewardedButton;
     private Button leaderboardButton;
     private Button quitButton;
@@ -238,6 +240,7 @@ public class PauseMenuUI : MonoBehaviour
         }
 
         UpdateDisplayLabels();
+        UpdateLayoutLabels();
     }
 
     private void OnVolumeChanged(float value)
@@ -392,9 +395,17 @@ public class PauseMenuUI : MonoBehaviour
         volumeSlider = CreateSlider(panel, mobile ? 210f : 120f, "Громкость", 0f, 1f, GameAudio.MasterVolume, OnVolumeChanged, out volumeValue);
         sensitivitySlider = CreateSlider(panel, mobile ? 120f : 20f, "Чувствительность камеры", 0.8f, 7f, 2.8f, OnSensitivityChanged, out sensitivityValue);
 
-        // Display settings (resolution / window mode).
-        CreateDisplayRow(panel, mobile ? 30f : -70f, "Разрешение", out resolutionValue, CycleResolution);
-        CreateDisplayRow(panel, mobile ? -30f : -130f, "Режим экрана", out modeValue, CycleFullscreenMode);
+        // На телефоне разрешение и режим экрана в WebGL не меняются,
+        // поэтому вместо них — выбор раскладки экранного управления.
+        if (mobile)
+        {
+            CreateLayoutRow(panel, 30f);
+        }
+        else
+        {
+            CreateDisplayRow(panel, -70f, "Разрешение", out resolutionValue, CycleResolution);
+            CreateDisplayRow(panel, -130f, "Режим экрана", out modeValue, CycleFullscreenMode);
+        }
 
         CreateButton(panel, "Продолжить", mobile ? -112f : -215f, new Color(0.18f, 0.55f, 0.28f), Close);
         CreateButton(panel, "Начать заново", mobile ? -196f : -295f, new Color(0.55f, 0.25f, 0.2f), Restart);
@@ -571,6 +582,58 @@ public class PauseMenuUI : MonoBehaviour
         OnRewarded();
     }
 #endif
+
+    private void CreateLayoutRow(Transform parent, float y)
+    {
+        Text labelText = CreateText("LayoutLabel", parent, 26, FontStyle.Bold, new Color(0.9f, 0.93f, 0.98f));
+        SetRect(labelText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(-150f, y), new Vector2(320f, 40f));
+        labelText.alignment = TextAnchor.MiddleLeft;
+        labelText.text = Localization.T("Раскладка управления");
+
+        RectTransform buttonRect = CreateRect("LayoutButton", parent);
+        buttonRect.anchorMin = new Vector2(0.5f, 0.5f);
+        buttonRect.anchorMax = new Vector2(0.5f, 0.5f);
+        buttonRect.pivot = new Vector2(0.5f, 0.5f);
+        buttonRect.sizeDelta = new Vector2(310f, 58f);
+        buttonRect.anchoredPosition = new Vector2(165f, y);
+
+        Image bg = buttonRect.gameObject.AddComponent<Image>();
+        bg.color = new Color(0.16f, 0.18f, 0.23f, 1f);
+        Button btn = buttonRect.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        btn.onClick.AddListener(CycleControlLayout);
+
+        layoutValue = CreateText("Value", buttonRect, 26, FontStyle.Bold, new Color(1f, 0.85f, 0.45f));
+        Stretch(layoutValue.rectTransform);
+        layoutValue.text = "";
+
+        layoutHint = CreateText("LayoutHint", parent, 20, FontStyle.Normal, new Color(0.78f, 0.83f, 0.9f, 0.9f));
+        SetRect(layoutHint.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, y - 52f), new Vector2(720f, 34f));
+        layoutHint.text = "";
+
+        UpdateLayoutLabels();
+    }
+
+    private void CycleControlLayout()
+    {
+        MobileControlLayout.Cycle();
+        UpdateLayoutLabels();
+        GameAudio.PlayClick();
+    }
+
+    private void UpdateLayoutLabels()
+    {
+        if (layoutValue != null)
+        {
+            layoutValue.text = MobileControlLayout.GetDisplayName(MobileControlLayout.Current);
+        }
+        if (layoutHint != null)
+        {
+            layoutHint.text = MobileControlLayout.GetDescription(MobileControlLayout.Current);
+        }
+    }
 
     private void CreateDisplayRow(Transform parent, float y, string label, out Text valueText, UnityEngine.Events.UnityAction onClick)
     {

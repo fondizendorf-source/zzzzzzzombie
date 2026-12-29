@@ -59,6 +59,7 @@ public class MobileControls : MonoBehaviour
     private RectTransform rotateLeftButton;
     private RectTransform rotateRightButton;
     private RectTransform placeButton;
+    private Text placeButtonLabel;
     private RectTransform cancelButton;
     private RectTransform aimReticle;
     private Text placingHint;
@@ -66,6 +67,8 @@ public class MobileControls : MonoBehaviour
     private Text markButtonLabel;
     private RectTransform selectButton;
     private Text selectButtonLabel;
+    private RectTransform pauseButton;
+    private int lastLayout = -1;
 
     private GameObject weaponModal;
     private RectTransform weaponModalContent;
@@ -116,6 +119,8 @@ public class MobileControls : MonoBehaviour
         modalPauseToken.transform.SetParent(transform, false);
 
         BuildUi();
+        lastLayout = MobileControlLayout.Current;
+        ApplyLayout(lastLayout);
         HideDesktopHud();
     }
 
@@ -143,6 +148,13 @@ public class MobileControls : MonoBehaviour
         if (portrait) return;
 
         ResolveReferences();
+
+        int layout = MobileControlLayout.Current;
+        if (layout != lastLayout)
+        {
+            lastLayout = layout;
+            ApplyLayout(layout);
+        }
 
         if (GameTime.IsPaused) MobileInput.Reset();
 
@@ -352,6 +364,7 @@ public class MobileControls : MonoBehaviour
             new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-30f, -30f),
             DarkButton, "II", 34, PauseMenuUI.Show);
         pause.GetComponent<Image>().sprite = GetCircleSprite();
+        pauseButton = pause.GetComponent<RectTransform>();
 
         placingHint = CreateText(parent, "PlacingHint", "Тап — поставить • Перетащи призрак и нажми ПОСТАВИТЬ",
             32, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleCenter);
@@ -379,6 +392,7 @@ public class MobileControls : MonoBehaviour
             new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-590f, 30f),
             GreenButton, "ПОСТАВИТЬ", 28, ConfirmPlacement);
         placeButton = place.GetComponent<RectTransform>();
+        placeButtonLabel = place.GetComponentInChildren<Text>();
 
         Button cancel = CreateButton(parent, "CancelButton", new Vector2(260f, 112f),
             new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-30f, 30f),
@@ -627,6 +641,109 @@ public class MobileControls : MonoBehaviour
         if (buildManager == null) buildManager = BuildManager.Instance;
         if (buildManager == null) buildManager = FindFirstObjectByType<BuildManager>();
         if (buildManager != null) buildManager.CycleSelection();
+    }
+
+    // ==========================================================
+    // Раскладка управления
+    // ==========================================================
+
+    /// <summary>
+    /// Расставляет экранные кнопки под выбранную в настройках раскладку.
+    /// Пауза и кнопка оружия остаются справа сверху: слева расположены
+    /// панели ресурсов и здоровья, которые нельзя перекрывать.
+    /// </summary>
+    private void ApplyLayout(int layout)
+    {
+        if (joystickRoot == null) return;
+
+        if (layout == MobileControlLayout.Mirrored)
+        {
+            // Зеркальная раскладка для левшей: джойстик справа,
+            // удар и нож слева, постройки над джойстиком справа.
+            Place(joystickRoot, new Vector2(1f, 0f), new Vector2(0.5f, 0.5f),
+                new Vector2(300f, 300f), new Vector2(-180f, 180f));
+
+            Place(attackButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(230f, 230f), new Vector2(30f, 24f));
+            Place(knifeButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(170f, 170f), new Vector2(30f, 274f));
+
+            Place(buildButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(360f, 112f), new Vector2(-30f, 352f));
+            Place(markButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(200f, 80f), new Vector2(-30f, 476f));
+            Place(selectButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(200f, 80f), new Vector2(-242f, 476f));
+
+            Place(rotateLeftButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-30f, 30f));
+            Place(rotateRightButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-310f, 30f));
+            Place(placeButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-590f, 30f));
+            Place(cancelButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(260f, 112f), new Vector2(30f, 30f));
+        }
+        else if (layout == MobileControlLayout.Combat)
+        {
+            // Боевая раскладка: движение слева, атака справа, а постройки —
+            // общим рядом внизу по центру, чтобы до них легко дотянуться.
+            Place(joystickRoot, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
+                new Vector2(300f, 300f), new Vector2(180f, 180f));
+
+            Place(attackButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(230f, 230f), new Vector2(-30f, 24f));
+            Place(knifeButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(170f, 170f), new Vector2(-30f, 274f));
+
+            Place(buildButton, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(360f, 112f), new Vector2(-220f, 64f));
+            Place(markButton, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(200f, 80f), new Vector2(80f, 64f));
+            Place(selectButton, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(200f, 80f), new Vector2(300f, 64f));
+
+            Place(rotateLeftButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(260f, 112f), new Vector2(30f, 30f));
+            Place(rotateRightButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(260f, 112f), new Vector2(310f, 30f));
+            Place(placeButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-310f, 30f));
+            Place(cancelButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-30f, 30f));
+        }
+        else
+        {
+            // Стандартная раскладка.
+            Place(joystickRoot, new Vector2(0f, 0f), new Vector2(0.5f, 0.5f),
+                new Vector2(300f, 300f), new Vector2(180f, 180f));
+
+            Place(attackButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(230f, 230f), new Vector2(-30f, 24f));
+            Place(knifeButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(170f, 170f), new Vector2(-30f, 274f));
+
+            Place(buildButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(360f, 112f), new Vector2(30f, 352f));
+            Place(markButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(200f, 80f), new Vector2(30f, 476f));
+            Place(selectButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(200f, 80f), new Vector2(242f, 476f));
+
+            Place(rotateLeftButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(260f, 112f), new Vector2(30f, 30f));
+            Place(rotateRightButton, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(260f, 112f), new Vector2(310f, 30f));
+            Place(placeButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-310f, 30f));
+            Place(cancelButton, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(260f, 112f), new Vector2(-30f, 30f));
+        }
+
+        Place(pauseButton, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(120f, 120f), new Vector2(-30f, -30f));
+        Place(weaponButton, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(320f, 132f), new Vector2(-30f, -162f));
     }
 
     // ==========================================================
@@ -933,9 +1050,10 @@ public class MobileControls : MonoBehaviour
         if (buildButtonLabel != null) buildButtonLabel.text = Localization.T(lastPlacing ? "ОТМЕНА" : "СТРОИТЬ");
         if (markButtonLabel != null) markButtonLabel.text = Localization.T("МЕТКА");
         if (selectButtonLabel != null) selectButtonLabel.text = Localization.T("ВЫБОР");
+        if (placeButtonLabel != null) placeButtonLabel.text = Localization.T("ПОСТАВИТЬ");
 
         if (weaponTitle != null) weaponTitle.text = Localization.T("ПРОКАЧКА ОРУЖИЯ");
-        if (placingHint != null) placingHint.text = Localization.T("Тап по земле — поставить");
+        if (placingHint != null) placingHint.text = Localization.T("Тап — поставить • Перетащи призрак и нажми ПОСТАВИТЬ");
     }
 
     private void HideDesktopHud()

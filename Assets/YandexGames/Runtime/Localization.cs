@@ -160,6 +160,20 @@ public static class Localization
             ["Игра работает в горизонтальной ориентации"] = "The game runs in landscape orientation",
             ["Нажми на землю, чтобы поставить"] = "Tap the ground to place",
             ["Нажми на землю"] = "Tap the ground",
+            ["Тап по земле — поставить"] = "Tap the ground to place",
+            ["ПОСТАВИТЬ"] = "PLACE",
+            ["Тап — поставить • Перетащи призрак и нажми ПОСТАВИТЬ"] =
+                "Tap to place • Drag the ghost and press PLACE",
+            ["Раскладка управления"] = "Control layout",
+            ["Стандартная"] = "Standard",
+            ["Зеркальная"] = "Mirrored",
+            ["Боевая"] = "Combat",
+            ["Джойстик слева, удар и нож справа, постройки над джойстиком"] =
+                "Joystick left, attack and knife right, buildings above joystick",
+            ["Джойстик справа, удар и нож слева, постройки над джойстиком"] =
+                "Joystick right, attack and knife left, buildings above joystick",
+            ["Джойстик слева, удар справа, кнопки построек внизу по центру"] =
+                "Joystick left, attack right, build buttons bottom center",
 
             // ---- building names ----
             ["Деревянная башня"] = "Wooden tower",

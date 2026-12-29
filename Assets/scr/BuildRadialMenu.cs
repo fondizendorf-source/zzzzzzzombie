@@ -152,7 +152,9 @@ public class BuildRadialMenu : MonoBehaviour
             AnimateOpen();
             RefreshSectors();
 
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+            // На телефоне ПКМ не используется: второе касание в WebGL приходит
+            // как правая кнопка мыши и не должно закрывать меню построек.
+            if (Input.GetKeyDown(KeyCode.Escape) || (!MobileBuild.IsMobile && Input.GetMouseButtonDown(1)))
             {
                 CloseInternal();
                 return;

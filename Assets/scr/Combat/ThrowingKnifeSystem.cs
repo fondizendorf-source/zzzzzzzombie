@@ -112,7 +112,13 @@ public class ThrowingKnifeSystem : MonoBehaviour
 
         if (Time.time < nextThrowTime) return;
 
-        if (Input.GetMouseButtonDown(1) || (MobileBuild.IsMobile && MobileInput.ConsumeKnife()))
+        // На телефоне второй палец (джойстик + удар) в WebGL приходит как ПКМ,
+        // поэтому нож бросается только отдельной экранной кнопкой.
+        bool wantThrow = MobileBuild.IsMobile
+            ? MobileInput.ConsumeKnife()
+            : Input.GetMouseButtonDown(1);
+
+        if (wantThrow)
         {
             Throw();
         }

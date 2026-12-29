@@ -3,7 +3,9 @@ using UnityEngine.EventSystems;
 
 /// <summary>
 /// Управление игроком: движение относительно камеры от третьего лица,
-/// бег на Shift, разворот по направлению движения, атака по ЛКМ в сторону камеры.
+/// бег на Shift, атака по ЛКМ в сторону камеры. На ПК герой разворачивается
+/// по направлению движения, на телефоне всегда смотрит в сторону камеры,
+/// чтобы можно было бить и стрелять вперёд на бегу назад или боком.
 /// Стиль и скорость удара берутся из WeaponSystem.
 /// </summary>
 public class PlayerController : MonoBehaviour
@@ -280,6 +282,13 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
+        // На телефоне герой всегда развёрнут туда, куда смотрит камера:
+        // отступление и обход зомби не поворачивают его спиной к цели.
+        if (MobileBuild.IsMobile)
+        {
+            FaceCameraForwardSmooth();
+        }
+
         // Страховка: если событие конца атаки не пришло (например, зомби прервал), не залипаем
         if (!canMove && Time.time > attackLockUntil)
         {
@@ -349,8 +358,12 @@ public class PlayerController : MonoBehaviour
         if (attackFacingLocked && Time.time >= attackFacingLockUntil)
             attackFacingLocked = false;
 
-        if (!attackFacingLocked)
+        // На телефоне герой уже постоянно развёрнут к камере (FaceCameraForwardSmooth),
+        // на ПК — разворот по движению, кроме короткой фиксации лица на ударе.
+        if (!MobileBuild.IsMobile && !attackFacingLocked)
+        {
             RotateTowardsMovement(moveDirection, isMoving);
+        }
 
         float speed01 = isMoving ? (isRunning ? 1f : 0.5f) : 0f;
         UpdateAnimation(speed01, isRunning);
@@ -377,6 +390,25 @@ public class PlayerController : MonoBehaviour
         if (forward.sqrMagnitude < 0.0001f) return;
 
         transform.rotation = Quaternion.LookRotation(forward.normalized, Vector3.up);
+    }
+
+    /// <summary>
+    /// Плавно доворачивает персонажа в сторону камеры по горизонтали.
+    /// На телефоне вызывается каждый физический кадр, поэтому герой не
+    /// отворачивается от цели при движении назад или боком.
+    /// </summary>
+    void FaceCameraForwardSmooth()
+    {
+        if (mainCamera == null) return;
+
+        Vector3 forward = mainCamera.transform.forward;
+        forward.y = 0f;
+
+        if (forward.sqrMagnitude < 0.0001f) return;
+
+        Quaternion targetRotation = Quaternion.LookRotation(forward.normalized, Vector3.up);
+        float t = 1f - Mathf.Exp(-24f * Time.fixedDeltaTime);
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, t);
     }
 
     void UpdateAnimation(float speed01, bool running)
