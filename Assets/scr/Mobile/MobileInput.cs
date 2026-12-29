@@ -85,6 +85,8 @@ public static class MobileInput
         knifePressed = false;
         lookDelta = Vector2.zero;
         placeTapQueued = false;
+        placeTapPosition = Vector2.zero;
+        pointerPosition = Vector2.zero;
         hasPointer = false;
     }
 }
