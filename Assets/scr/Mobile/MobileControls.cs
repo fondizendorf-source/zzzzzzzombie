@@ -422,9 +422,6 @@ public class MobileControls : MonoBehaviour
         centerImage.color = new Color(0.12f, 0.95f, 0.48f, 0.98f);
         centerImage.raycastTarget = false;
 
-        Outline outline = root.gameObject.AddComponent<Outline>();
-        outline.effectColor = new Color(0f, 0f, 0f, 0.8f);
-        outline.effectDistance = new Vector2(1.5f, -1.5f);
         root.gameObject.SetActive(false);
     }
 
