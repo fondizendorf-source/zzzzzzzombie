@@ -8,7 +8,9 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public class BuffDropSystem : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;

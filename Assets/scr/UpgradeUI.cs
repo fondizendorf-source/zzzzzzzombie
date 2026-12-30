@@ -42,7 +42,9 @@ public class UpgradeUI : MonoBehaviour
         "Стойкость"
     };
 
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (FindFirstObjectByType<UpgradeUI>() != null) return;

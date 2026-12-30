@@ -120,7 +120,9 @@ public static class GameTime
         Time.timeScale = 1f;
     }
 
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void BootstrapRunner()
     {
         if (Object.FindFirstObjectByType<GameTimeRunner>() != null) return;

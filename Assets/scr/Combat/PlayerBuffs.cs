@@ -18,7 +18,9 @@ public enum BuffType
 /// </summary>
 public class PlayerBuffs : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         // AfterSceneLoad вызывается только при старте игры. Подписка нужна,

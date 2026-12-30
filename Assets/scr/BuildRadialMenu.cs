@@ -11,7 +11,9 @@ using UnityEngine.UI;
 [DefaultExecutionOrder(-250)]
 public class BuildRadialMenu : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (FindAnyObjectByType<BuildRadialMenu>() != null) return;

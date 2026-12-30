@@ -10,7 +10,9 @@ using UnityEngine.UI;
 /// </summary>
 public class EconomyHUD : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (Object.FindFirstObjectByType<EconomyHUD>() != null) return;

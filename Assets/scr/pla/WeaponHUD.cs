@@ -8,7 +8,9 @@ using UnityEngine.UI;
 /// </summary>
 public class WeaponHUD : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (Object.FindFirstObjectByType<WeaponHUD>() != null) return;

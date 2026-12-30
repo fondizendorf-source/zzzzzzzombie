@@ -9,7 +9,9 @@ using UnityEngine;
 [DefaultExecutionOrder(-180)]
 public class TargetMarkSystem : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (FindFirstObjectByType<TargetMarkSystem>() != null) return;

@@ -29,7 +29,9 @@ public static class UpgradeSystem
 
     public static event Action Changed;
 
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void ResetForNewRun()
     {
         ResetRun();

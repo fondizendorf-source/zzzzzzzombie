@@ -7,7 +7,9 @@ using UnityEngine.UI;
 /// </summary>
 public class BuffHUD : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (FindFirstObjectByType<BuffHUD>() != null) return;

@@ -32,7 +32,9 @@ namespace YandexGames
         private float nextRetryAt;
         private float nextAutoSaveAt;
 
+        #if !LAN_PROTOTYPE
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        #endif
         private static void Bootstrap()
         {
             if (FindFirstObjectByType<YandexGamesManager>() != null) return;

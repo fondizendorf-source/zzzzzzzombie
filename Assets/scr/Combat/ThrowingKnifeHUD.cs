@@ -7,7 +7,9 @@ using UnityEngine.UI;
 /// </summary>
 public class ThrowingKnifeHUD : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (Object.FindFirstObjectByType<ThrowingKnifeHUD>() != null) return;

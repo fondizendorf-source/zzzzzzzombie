@@ -8,7 +8,9 @@ using UnityEngine.UI;
 /// </summary>
 public class PlayerHealthHUD : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (Object.FindFirstObjectByType<PlayerHealthHUD>() != null) return;

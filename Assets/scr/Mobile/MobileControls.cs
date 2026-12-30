@@ -13,7 +13,9 @@ using UnityEngine.UI;
 [DefaultExecutionOrder(-150)]
 public class MobileControls : MonoBehaviour
 {
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (!MobileBuild.IsMobile) return;

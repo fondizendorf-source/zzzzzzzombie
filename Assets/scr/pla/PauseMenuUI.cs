@@ -16,7 +16,9 @@ public class PauseMenuUI : MonoBehaviour
     private const string ResolutionIndexKey = "DisplayResolutionIndex";
     private const string FullscreenModeKey = "DisplayFullscreenMode";
 
+    #if !LAN_PROTOTYPE
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    #endif
     private static void Bootstrap()
     {
         if (Object.FindFirstObjectByType<PauseMenuUI>() != null) return;
