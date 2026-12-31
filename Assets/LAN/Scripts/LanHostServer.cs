@@ -21,6 +21,7 @@ namespace LanPrototype
     {
         private const string WsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         private const float SnapshotInterval = 1f / 15f;
+        private const float SimulationStep = 1f / 30f;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         private readonly string webRoot;
@@ -33,20 +34,24 @@ namespace LanPrototype
         private int port;
         private int nextClientId = 1;
         private float broadcastTimer;
-
-        private readonly object stateLock = new object();
-        private readonly Dictionary<int, PlayerState> states = new Dictionary<int, PlayerState>();
+        private float simAccumulator;
+        private GameSnapshot cachedSnapshot;
+        private readonly LanGameSimulation game;
+        private readonly List<LanEvent> pendingHostEvents = new List<LanEvent>();
+        private readonly List<LanEvent> pendingNetworkEvents = new List<LanEvent>();
         private readonly object clientsLock = new object();
         private readonly List<ClientConnection> clients = new List<ClientConnection>();
 
         public int Port { get { return port; } }
         public int ClientCount { get { lock (clientsLock) return clients.Count; } }
 
-        public LanHostServer(string webRoot, int port, int maxPortTries)
+        public LanHostServer(string webRoot, int port, int maxPortTries, int startWave = 1)
         {
             this.webRoot = Path.GetFullPath(webRoot);
             this.requestedPort = port;
             this.maxPortTries = Mathf.Max(1, maxPortTries);
+            game = new LanGameSimulation(startWave);
+            game.AddPlayer(0);
         }
 
         public int Start()
@@ -86,7 +91,9 @@ namespace LanPrototype
                 clients.Clear();
             }
             for (int i = 0; i < copy.Count; i++) copy[i].Close();
-            lock (stateLock) states.Clear();
+            pendingNetworkEvents.Clear();
+            pendingHostEvents.Clear();
+            cachedSnapshot = null;
         }
 
         public string GetConnectInfo()
@@ -117,75 +124,106 @@ namespace LanPrototype
             return "127.0.0.1";
         }
 
-        public void SetState(int id, Vector3 position)
+        public void SetInput(int id, float moveX, float moveZ, int buttons)
         {
-            lock (stateLock)
-            {
-                PlayerState s;
-                s.Id = id; s.X = position.x; s.Y = position.y; s.Z = position.z;
-                states[id] = s;
-            }
+            game.SetInput(id, moveX, moveZ, buttons);
         }
 
-        public List<PlayerState> GetStatesSnapshot()
-        {
-            List<PlayerState> list = new List<PlayerState>();
-            lock (stateLock)
-            {
-                foreach (KeyValuePair<int, PlayerState> kv in states) list.Add(kv.Value);
-            }
-            list.Sort((a, b) => a.Id.CompareTo(b.Id));
-            return list;
-        }
-
+        /// <summary>Шаг симуляции и рассылка снапшотов/событий. Вызывается из главного потока Unity.</summary>
         public void Tick(float deltaTime)
         {
             if (!running) return;
-            broadcastTimer -= deltaTime;
+            float dt = Mathf.Min(Mathf.Max(0f, deltaTime), 0.25f);
+            simAccumulator += dt;
+            int guard = 0;
+            while (simAccumulator >= SimulationStep && guard < 8)
+            {
+                game.Step(SimulationStep);
+                simAccumulator -= SimulationStep;
+                guard++;
+            }
+            if (simAccumulator > SimulationStep * 4f) simAccumulator = 0f;
+
+            List<LanEvent> fresh = game.DrainEvents();
+            if (fresh != null)
+            {
+                pendingHostEvents.AddRange(fresh);
+                pendingNetworkEvents.AddRange(fresh);
+            }
+
+            broadcastTimer -= dt;
             if (broadcastTimer > 0f) return;
             broadcastTimer = SnapshotInterval;
-            string snapshot = BuildSnapshot();
+
+            cachedSnapshot = game.GetSnapshot();
+            string snapshot = LanSnapshotCodec.Encode(cachedSnapshot);
             List<ClientConnection> copy;
             lock (clientsLock) copy = new List<ClientConnection>(clients);
-            for (int i = 0; i < copy.Count; i++) copy[i].SendText(snapshot);
+            if (copy.Count > 0)
+            {
+                for (int e = 0; e < pendingNetworkEvents.Count; e++)
+                {
+                    string eventText = LanSnapshotCodec.EncodeEvent(pendingNetworkEvents[e]);
+                    for (int i = 0; i < copy.Count; i++) copy[i].SendText(eventText);
+                }
+                for (int i = 0; i < copy.Count; i++) copy[i].SendText(snapshot);
+            }
+            pendingNetworkEvents.Clear();
         }
 
-        private string BuildSnapshot()
+        public GameSnapshot GetLatestSnapshot()
         {
-            StringBuilder sb = new StringBuilder(256);
-            sb.Append("S|");
-            bool first = true;
-            lock (stateLock)
-            {
-                foreach (KeyValuePair<int, PlayerState> kv in states)
-                {
-                    PlayerState s = kv.Value;
-                    if (!first) sb.Append('|');
-                    first = false;
-                    sb.Append(s.Id).Append(',')
-                      .Append(s.X.ToString("F3", Inv)).Append(',')
-                      .Append(s.Y.ToString("F3", Inv)).Append(',')
-                      .Append(s.Z.ToString("F3", Inv));
-                }
-            }
-            return sb.ToString();
+            if (cachedSnapshot == null) cachedSnapshot = game.GetSnapshot();
+            return cachedSnapshot;
+        }
+
+        public void DrainHostEvents(List<LanEvent> into)
+        {
+            if (pendingHostEvents.Count == 0) return;
+            into.AddRange(pendingHostEvents);
+            pendingHostEvents.Clear();
         }
 
         private string BuildStatusJson()
         {
-            StringBuilder sb = new StringBuilder();
+            GameSnapshot g = game.GetSnapshot();
+            StringBuilder sb = new StringBuilder(768);
             sb.Append("{\"port\":").Append(port);
             sb.Append(",\"clients\":").Append(ClientCount);
+            sb.Append(",\"wave\":").Append(g.Wave);
+            sb.Append(",\"phase\":").Append(g.Phase == 1 ? "\"fighting\"" : "\"prep\"");
+            sb.Append(",\"phaseTime\":").Append(g.PhaseTime.ToString("F2", Inv));
+            sb.Append(",\"score\":").Append(g.TeamScore);
+            sb.Append(",\"aliveEnemies\":").Append(g.AliveEnemies);
+            sb.Append(",\"spawnRemaining\":").Append(g.SpawnRemaining);
             sb.Append(",\"players\":[");
-            List<PlayerState> list = GetStatesSnapshot();
-            for (int i = 0; i < list.Count; i++)
+            for (int i = 0; i < g.Players.Count; i++)
             {
                 if (i > 0) sb.Append(',');
-                PlayerState s = list[i];
+                PlayerState s = g.Players[i];
                 sb.Append("{\"id\":").Append(s.Id)
                   .Append(",\"x\":").Append(s.X.ToString("F3", Inv))
-                  .Append(",\"y\":").Append(s.Y.ToString("F3", Inv))
-                  .Append(",\"z\":").Append(s.Z.ToString("F3", Inv)).Append('}');
+                  .Append(",\"y\":0")
+                  .Append(",\"z\":").Append(s.Z.ToString("F3", Inv))
+                  .Append(",\"hp\":").Append(s.Hp)
+                  .Append(",\"maxHp\":").Append(s.MaxHp)
+                  .Append(",\"score\":").Append(s.Score)
+                  .Append(",\"kills\":").Append(s.Kills)
+                  .Append(",\"dead\":").Append(s.Dead ? "true" : "false")
+                  .Append(",\"respawn\":").Append(s.Respawn.ToString("F2", Inv)).Append('}');
+            }
+            sb.Append("],\"enemies\":[");
+            for (int i = 0; i < g.Enemies.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                EnemyState e = g.Enemies[i];
+                sb.Append("{\"id\":").Append(e.Id)
+                  .Append(",\"type\":").Append(e.Type)
+                  .Append(",\"x\":").Append(e.X.ToString("F3", Inv))
+                  .Append(",\"z\":").Append(e.Z.ToString("F3", Inv))
+                  .Append(",\"hp\":").Append(e.Hp)
+                  .Append(",\"maxHp\":").Append(e.MaxHp)
+                  .Append(",\"state\":").Append(e.State).Append('}');
             }
             sb.Append("]}");
             return sb.ToString();
@@ -418,7 +456,7 @@ namespace LanPrototype
                 return;
             }
             lock (clientsLock) clients.Add(conn);
-            SetState(id, new Vector3(0f, 0.5f, 0f));
+            game.AddPlayer(id);
             Debug.Log("[LAN] client " + id + " connected from " + conn.Remote);
 
             try
@@ -446,7 +484,7 @@ namespace LanPrototype
             {
                 bool removed;
                 lock (clientsLock) removed = clients.Remove(conn);
-                lock (stateLock) states.Remove(id);
+                game.RemovePlayer(id);
                 conn.Close();
                 Debug.Log("[LAN] client " + id + " disconnected (removed=" + removed + ")");
             }
@@ -455,21 +493,29 @@ namespace LanPrototype
         private void HandleClientMessage(int id, string msg)
         {
             if (string.IsNullOrEmpty(msg)) return;
-            if (msg[0] != 'P' || msg.Length < 3 || msg[1] != '|') return;
-            string[] parts = msg.Split('|');
-            if (parts.Length < 4) return;
-            float x, y, z;
-            if (!float.TryParse(parts[1], NumberStyles.Float, Inv, out x) ||
-                !float.TryParse(parts[2], NumberStyles.Float, Inv, out y) ||
-                !float.TryParse(parts[3], NumberStyles.Float, Inv, out z)) return;
-            x = Mathf.Clamp(x, -20f, 20f);
-            z = Mathf.Clamp(z, -20f, 20f);
-            lock (stateLock)
+            // I|moveX|moveZ|buttons — ввод игрока (кнопка 1 — удар).
+            if (msg[0] == 'I' && msg.Length > 3 && msg[1] == '|')
             {
-                if (!states.ContainsKey(id)) return;
-                PlayerState s;
-                s.Id = id; s.X = x; s.Y = 0.5f; s.Z = z;
-                states[id] = s;
+                string[] parts = msg.Split('|');
+                if (parts.Length < 4) return;
+                float x, z;
+                int buttons;
+                if (!float.TryParse(parts[1], NumberStyles.Float, Inv, out x) ||
+                    !float.TryParse(parts[2], NumberStyles.Float, Inv, out z) ||
+                    !int.TryParse(parts[3], NumberStyles.Integer, Inv, out buttons)) return;
+                game.SetInput(id, x, z, buttons & 1);
+                return;
+            }
+            // Совместимость с первым прототипом: P|x|y|z — только движение.
+            if (msg[0] == 'P' && msg.Length > 3 && msg[1] == '|')
+            {
+                string[] parts = msg.Split('|');
+                if (parts.Length < 4) return;
+                float x, y, z;
+                if (!float.TryParse(parts[1], NumberStyles.Float, Inv, out x) ||
+                    !float.TryParse(parts[2], NumberStyles.Float, Inv, out y) ||
+                    !float.TryParse(parts[3], NumberStyles.Float, Inv, out z)) return;
+                game.SetInput(id, Mathf.Clamp(x / 6.5f, -1f, 1f), Mathf.Clamp(z / 6.5f, -1f, 1f), 0);
             }
         }
 

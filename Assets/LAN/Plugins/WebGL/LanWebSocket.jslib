@@ -9,10 +9,24 @@ mergeInto(LibraryManager.library, {
     try {
       var ws = new WebSocket(url);
       window.__lanWs = ws;
-      ws.onopen = function () { window.__lanState = 1; console.log('[LAN] ws open ' + url); };
-      ws.onclose = function () { window.__lanState = 2; console.log('[LAN] ws closed'); };
-      ws.onerror = function () { window.__lanState = 2; console.log('[LAN] ws error'); };
+      // Обработчики старого сокета не должны менять состояние нового подключения.
+      ws.onopen = function () {
+        if (window.__lanWs !== ws) return;
+        window.__lanState = 1;
+        console.log('[LAN] ws open ' + url);
+      };
+      ws.onclose = function () {
+        if (window.__lanWs !== ws) return;
+        window.__lanState = 2;
+        console.log('[LAN] ws closed');
+      };
+      ws.onerror = function () {
+        if (window.__lanWs !== ws) return;
+        window.__lanState = 2;
+        console.log('[LAN] ws error');
+      };
       ws.onmessage = function (ev) {
+        if (window.__lanWs !== ws) return;
         if (typeof ev.data === 'string') window.__lanQueue.push(ev.data);
       };
     } catch (e) {
