@@ -60,6 +60,18 @@ public class ZombieAI : MonoBehaviour
     /// <summary>Путь к игроку перекрыт (частичный/невалидный путь или преграда).</summary>
     public bool IsPathBlocked => pathBlocked;
 
+    /// <summary>Номер последнего замаха — по нему LAN-клиенты проигрывают анимацию удара.</summary>
+    public int AttackSequence { get; private set; }
+
+    /// <summary>Скорость зомби в долях от базовой (0..1) для анимации.</summary>
+    public float CurrentSpeed01 => GetCurrentSpeedPercent();
+
+    /// <summary>Дальнобойный удар (плевок) тоже считается замахом.</summary>
+    public void RegisterRangedAttack()
+    {
+        AttackSequence++;
+    }
+
     private readonly Collider[] buildingOverlap = new Collider[8];
 
     private bool isDead = false;
@@ -208,6 +220,7 @@ public class ZombieAI : MonoBehaviour
         if (currentTarget == null) return;
 
         nextAttackTime = Time.time + Mathf.Max(0.4f, attackRate);
+        AttackSequence++;
 
         if (animator != null && hasAttackParam)
         {
@@ -299,6 +312,21 @@ public class ZombieAI : MonoBehaviour
             }
 
             targetBuildingComp.TakeDamage(buildingDamage);
+            return;
+        }
+
+        LanRemotePlayer remote = target.GetComponent<LanRemotePlayer>();
+        if (remote != null)
+        {
+            if (remote.IsDead || distance > attackDistance + 1.1f)
+            {
+                currentTarget = null;
+                targetCollider = null;
+                targetBuilding = null;
+                return;
+            }
+
+            remote.ApplyZombieDamage((int)Mathf.Round(damage));
             return;
         }
 
@@ -539,15 +567,38 @@ public class ZombieAI : MonoBehaviour
         }
     }
 
+    /// <summary>Ближайший живой игрок: хост или LAN-клиент.</summary>
     private GameObject FindPlayer()
     {
+        GameObject best = null;
+        float bestSqr = float.MaxValue;
+
         GameObject player = GameObject.FindGameObjectWithTag("Player");
         if (player != null)
         {
             PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
-            if (playerHealth != null && playerHealth.IsDead) return null;
+            if (playerHealth == null || !playerHealth.IsDead)
+            {
+                best = player;
+                bestSqr = (player.transform.position - transform.position).sqrMagnitude;
+            }
         }
-        return player;
+
+        System.Collections.Generic.IReadOnlyList<LanRemotePlayer> remotes = LanRemotePlayer.All;
+        for (int i = 0; i < remotes.Count; i++)
+        {
+            LanRemotePlayer remote = remotes[i];
+            if (remote == null || remote.IsDead) continue;
+
+            float sqr = (remote.transform.position - transform.position).sqrMagnitude;
+            if (sqr < bestSqr)
+            {
+                bestSqr = sqr;
+                best = remote.gameObject;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>
@@ -757,7 +808,7 @@ public class ZombieAI : MonoBehaviour
         preferredDistance = Mathf.Max(0f, distance);
 
         if (currentTarget != null && targetCollider != null &&
-            currentTarget.GetComponent<PlayerHealth>() != null)
+            (currentTarget.GetComponent<PlayerHealth>() != null || currentTarget.GetComponent<LanRemotePlayer>() != null))
         {
             SetStoppingDistance(preferredDistance > 0.1f ? preferredDistance : 1.1f);
         }

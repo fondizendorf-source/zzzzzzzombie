@@ -253,6 +253,8 @@ public class PlayerController : MonoBehaviour
         {
             animator.SetTrigger("Attack");
         }
+
+        LanHostRuntime.NotifyLocalAttack(style, stepIndex, spin, spinDuration);
     }
 
     /// <summary>Сбрасывает связку — например, после смены оружия.</summary>

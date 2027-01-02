@@ -101,6 +101,8 @@ public class PlayerHealth : MonoBehaviour
             ? Mathf.Max(1, Mathf.RoundToInt(damage * (1f - Mathf.Clamp(UpgradeSystem.PlayerDamageResistance, 0f, 0.75f))))
             : 0;
 
+        if (finalDamage > 0) LanHostRuntime.NotifyPlayerDamaged(0, finalDamage, transform.position);
+
         // Уменьшаем здоровье
         currentHealth -= finalDamage;
         currentHealth = Mathf.Clamp(currentHealth, 0, EffectiveMaxHealth);
@@ -251,17 +253,25 @@ public class PlayerHealth : MonoBehaviour
         // Проигрываем анимацию смерти
         if (playerAnimation != null) playerAnimation.TriggerDeath();
 
-        // Останавливаем спавн, чтобы после смерти не плодились новые зомби
-        EnemySpawner[] spawners = FindObjectsByType<EnemySpawner>(FindObjectsSortMode.None);
-        foreach (EnemySpawner spawner in spawners)
+        if (LanMode.HostActive)
         {
-            if (spawner != null) spawner.StopSpawning();
+            // В LAN волны продолжаются: хост возрождает игрока через несколько секунд.
+            LanHostRuntime.NotifyPlayerDied(0, LanProtocol.RespawnTime);
         }
+        else
+        {
+            // Останавливаем спавн, чтобы после смерти не плодились новые зомби
+            EnemySpawner[] spawners = FindObjectsByType<EnemySpawner>(FindObjectsSortMode.None);
+            foreach (EnemySpawner spawner in spawners)
+            {
+                if (spawner != null) spawner.StopSpawning();
+            }
 
-        if (WaveManager.Instance != null) WaveManager.Instance.StopWaves();
+            if (WaveManager.Instance != null) WaveManager.Instance.StopWaves();
 
-        // Показываем экран смерти с кнопкой «Заново»
-        DeathScreenUI.Show();
+            // Показываем экран смерти с кнопкой «Заново»
+            DeathScreenUI.Show();
+        }
 
         // Отключаем контроллер и освобождаем курсор
         PlayerController controller = GetComponent<PlayerController>();

@@ -21,6 +21,7 @@ public class PlayerBuffs : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         // AfterSceneLoad вызывается только при старте игры. Подписка нужна,
         // чтобы баффы снова появились у игрока после рестарта сцены.
         SceneManager.sceneLoaded -= OnSceneLoaded;

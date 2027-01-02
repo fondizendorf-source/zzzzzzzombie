@@ -12,6 +12,7 @@ public class TargetMarkSystem : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (FindFirstObjectByType<TargetMarkSystem>() != null) return;
 
         GameObject holder = new GameObject("TargetMarkSystem");

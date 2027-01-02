@@ -14,6 +14,7 @@ public class BuildRadialMenu : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (FindAnyObjectByType<BuildRadialMenu>() != null) return;
 
         GameObject holder = new GameObject("BuildRadialMenu");

@@ -13,6 +13,7 @@ public class EconomyHUD : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<EconomyHUD>() != null) return;
 
         GameObject holder = new GameObject("EconomyHUD");

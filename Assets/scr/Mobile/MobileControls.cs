@@ -16,6 +16,7 @@ public class MobileControls : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (!MobileBuild.IsMobile) return;
         if (FindFirstObjectByType<MobileControls>() != null) return;
 

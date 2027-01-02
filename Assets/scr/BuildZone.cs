@@ -22,10 +22,14 @@ public class BuildZone : MonoBehaviour
     private static Material zoneMaterial;
     private static bool s_positionsRandomized;
 
+    /// <summary>LAN-клиент: какой тип зоны показывать во время его режима строительства.</summary>
+    public static BuildZoneKind ClientPreviewKind = BuildZoneKind.None;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {
         s_positionsRandomized = false;
+        ClientPreviewKind = BuildZoneKind.None;
         activeZones.Clear();
     }
 
@@ -220,6 +224,8 @@ public class BuildZone : MonoBehaviour
 
     private bool ShouldShow()
     {
+        if (ClientPreviewKind != BuildZoneKind.None) return kind == ClientPreviewKind;
+
         BuildManager bm = BuildManager.Instance;
         if (bm == null || !bm.IsPlacing) return false;
         if (kind == BuildZoneKind.Forest) return bm.CurrentType == BuildManager.BuildingType.Sawmill;
@@ -231,6 +237,7 @@ public class BuildZone : MonoBehaviour
     {
         if (s_positionsRandomized) return;
         if (!Application.isPlaying) return;
+        if (LanMode.Client) return;
 
         BuildZone forest = null;
         BuildZone rocky = null;

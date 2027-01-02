@@ -11,6 +11,7 @@ public class WeaponHUD : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<WeaponHUD>() != null) return;
         GameObject holder = new GameObject("WeaponHUD");
         holder.AddComponent<WeaponHUD>();

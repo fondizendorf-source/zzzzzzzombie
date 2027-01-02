@@ -45,6 +45,7 @@ public class UpgradeUI : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (FindFirstObjectByType<UpgradeUI>() != null) return;
 
         GameObject holder = new GameObject("UpgradeUI");

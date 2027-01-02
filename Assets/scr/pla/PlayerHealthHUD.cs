@@ -11,6 +11,7 @@ public class PlayerHealthHUD : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<PlayerHealthHUD>() != null) return;
 
         GameObject holder = new GameObject("PlayerHealthHUD");

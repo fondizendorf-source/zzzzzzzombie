@@ -10,6 +10,7 @@ public class BuffHUD : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (FindFirstObjectByType<BuffHUD>() != null) return;
 
         GameObject holder = new GameObject("BuffHUD");

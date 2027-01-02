@@ -19,6 +19,7 @@ public class PauseMenuUI : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<PauseMenuUI>() != null) return;
 
         GameObject holder = new GameObject("PauseMenuUI");
@@ -272,6 +273,15 @@ public class PauseMenuUI : MonoBehaviour
     private void Restart()
     {
         if (restartBusy) return;
+
+        // Полная перезагрузка сцены уничтожит LanHostRuntime и WebSocket-сервер,
+        // а автозапуск LAN после LoadScene не выполняется. В LAN-хосте рестарт не используем.
+        if (LanMode.HostActive)
+        {
+            Debug.LogWarning("[LAN] Рестарт забега из меню отключён на LAN-хосте: перезапустите хост-приложение.");
+            return;
+        }
+
         restartBusy = true;
 
         YandexSaveSystem.SaveNow("pause_restart", true);

@@ -13,6 +13,7 @@ public class WeaponBranchChoiceUI : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<WeaponBranchChoiceUI>() != null) return;
         GameObject holder = new GameObject("WeaponBranchChoiceUI");
         holder.AddComponent<WeaponBranchChoiceUI>();

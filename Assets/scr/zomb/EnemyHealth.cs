@@ -111,6 +111,13 @@ public class EnemyHealth : MonoBehaviour
 
     private void Awake()
     {
+        if (LanMode.Client)
+        {
+            // WebGL-клиент только показывает зомби: боевая логика остаётся на хосте.
+            currentHealth = maxHealth;
+            return;
+        }
+
         if (!configured)
         {
             currentHealth = maxHealth;
@@ -553,6 +560,7 @@ public class EnemyHealth : MonoBehaviour
 
         activeEnemies.Remove(this);
 
+        int awardedGold = 0;
         if (EconomyManager.Instance != null)
         {
             GameBalanceConfig config = Config;
@@ -562,8 +570,10 @@ public class EnemyHealth : MonoBehaviour
             baseGold = Mathf.Max(1, Mathf.RoundToInt(baseGold * goldMultiplier));
 
             // Золото только за убийства: босс, серия убийств и множитель улучшений учитываются внутри.
-            EconomyManager.Instance.AwardKillGold(baseGold, IsBoss);
+            awardedGold = EconomyManager.Instance.AwardKillGold(baseGold, IsBoss);
         }
+
+        LanHostRuntime.NotifyEnemyKilled(this, awardedGold);
 
         // Бомбер взрывается уже после смерти: корутина живёт на отдельном компоненте.
         ZombieBomber bomber = GetComponent<ZombieBomber>();

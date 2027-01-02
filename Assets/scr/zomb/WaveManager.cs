@@ -354,6 +354,9 @@ public class WaveManager : MonoBehaviour
 
     public bool UseArchetypes => useArchetypes;
 
+    public GameObject ZombiePrefab => zombiePrefab;
+    public GameObject BossPrefab => bossPrefab;
+
     private void SpawnBoss()
     {
         GameObject prefab = bossPrefab != null ? bossPrefab : zombiePrefab;

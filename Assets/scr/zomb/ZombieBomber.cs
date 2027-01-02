@@ -91,6 +91,13 @@ public class ZombieBomber : MonoBehaviour
                 continue;
             }
 
+            LanRemotePlayer remote = hit.GetComponentInParent<LanRemotePlayer>();
+            if (remote != null && !remote.IsDead)
+            {
+                remote.ApplyZombieDamage(Mathf.Max(1, Mathf.RoundToInt(damage)));
+                continue;
+            }
+
             BuildingHealth building = hit.GetComponentInParent<BuildingHealth>();
             if (building != null && !building.IsDestroyed)
             {

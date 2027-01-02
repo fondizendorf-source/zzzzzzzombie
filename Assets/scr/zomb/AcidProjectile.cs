@@ -73,6 +73,12 @@ public class AcidProjectile : MonoBehaviour
             playerHealth.TakeDamage(Mathf.Max(1, Mathf.RoundToInt(damage)));
         }
 
+        LanRemotePlayer remote = collider.GetComponentInParent<LanRemotePlayer>();
+        if (remote != null && !remote.IsDead)
+        {
+            remote.ApplyZombieDamage(Mathf.Max(1, Mathf.RoundToInt(damage)));
+        }
+
         BuildingHealth building = collider.GetComponentInParent<BuildingHealth>();
         if (building != null && !building.IsDestroyed)
         {

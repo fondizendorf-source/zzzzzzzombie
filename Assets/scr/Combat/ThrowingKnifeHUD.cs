@@ -10,6 +10,7 @@ public class ThrowingKnifeHUD : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
     {
+        if (LanMode.Client) return;
         if (Object.FindFirstObjectByType<ThrowingKnifeHUD>() != null) return;
 
         GameObject holder = new GameObject("ThrowingKnifeHUD");

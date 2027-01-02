@@ -434,6 +434,56 @@ public class BuildManager : MonoBehaviour
     // Режим расстановки
     // ==========================================================
 
+    /// <summary>Постройка по запросу LAN-игрока: те же правила зоны, места, фазы волны и стоимости.</summary>
+    public bool TryPlaceFor(BuildingType type, Vector3 position, float yaw, out string failure)
+    {
+        failure = null;
+        if (!CanPlaceDuringCurrentPhase(type)) { failure = WavePlacementDenied; return false; }
+        if (!IsZoneValid(type, position)) { failure = GetZoneFailureMessage(type); return false; }
+        if (!CanAfford(type)) { failure = "Не хватает ресурсов: " + GetMissingResourcesText(type); return false; }
+
+        GameObject prefab = GetPrefab(type);
+        if (prefab == null) { failure = "Префаб постройки не назначен: " + GetDisplayName(type); return false; }
+
+        Quaternion rotation = Quaternion.Euler(0f, yaw, 0f);
+        Vector3 groundPosition = position + Vector3.up * 0.02f;
+        GameObject probe = CreateGhost(prefab);
+        probe.transform.SetPositionAndRotation(groundPosition, rotation);
+        Bounds bounds = CalculateBounds(probe);
+        Destroy(probe);
+
+        if (!IsPositionFree(bounds, groundPosition)) { failure = "Здесь уже что-то стоит"; return false; }
+
+        return PlaceBuilding(type, position, rotation) != null;
+    }
+
+    public bool TryRepairBuilding(BuildingHealth building, out string failure)
+    {
+        failure = null;
+        if (IsWaveActive()) { failure = WaveServiceDenied; return false; }
+        if (building == null || building.IsDestroyed) { failure = "Постройка не найдена"; return false; }
+        if (!building.NeedsRepair) { failure = "Постройка не повреждена"; return false; }
+        return building.TryRepair(out failure);
+    }
+
+    public bool TryUpgradeBuilding(BuildingHealth building, out string failure)
+    {
+        failure = null;
+        if (IsWaveActive()) { failure = WaveServiceDenied; return false; }
+        if (building == null || building.IsDestroyed) { failure = "Постройка не найдена"; return false; }
+        if (building.Level >= building.MaxLevel) { failure = "Максимальный уровень"; return false; }
+        return building.TryUpgrade(out failure);
+    }
+
+    public bool TryUpgradeStorageFor(out string failure)
+    {
+        failure = null;
+        if (IsWaveActive()) { failure = WaveServiceDenied; return false; }
+        EconomyManager economy = EconomyManager.Instance;
+        if (economy == null) { failure = "Экономика ещё не готова"; return false; }
+        return economy.TryUpgradeStorage(out failure);
+    }
+
     private const string WavePlacementDenied = "Во время волны можно поставить только лесопилку или каменоломню";
     private const string WaveServiceDenied = "Во время волны нельзя ремонтировать и улучшать постройки, а также улучшать склад";
 

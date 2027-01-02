@@ -198,6 +198,12 @@ public class WeaponSystem : MonoBehaviour
     private int currentTier = 1;
     private bool branchChosen;
 
+    /// <summary>
+    /// Оружие удалённого LAN-игрока: без клавиатуры, Active не меняется, ветка и тир
+    /// приходят от хоста (или применяются хостом к своим командам).
+    /// </summary>
+    public bool IsRemote;
+
     public event Action<int> WeaponChanged;
     public event Action WeaponProgressionChanged;
 
@@ -382,7 +388,7 @@ public class WeaponSystem : MonoBehaviour
 
     private void Awake()
     {
-        Active = this;
+        if (!IsRemote) Active = this;
         animator = GetComponentInChildren<Animator>(true);
         playerAnimation = GetComponent<PlayerAnimation>();
         if (playerAnimation == null) playerAnimation = GetComponentInChildren<PlayerAnimation>(true);
@@ -442,7 +448,7 @@ public class WeaponSystem : MonoBehaviour
 
     private void Update()
     {
-        if (GameTime.IsPaused) return;
+        if (IsRemote || GameTime.IsPaused) return;
 
         // Start-of-run branch choice (required once).
         if (!branchChosen)
@@ -472,6 +478,66 @@ public class WeaponSystem : MonoBehaviour
     {
         if (weapons == null || weapons.Length == 0) return;
         ApplyWeapon(Mathf.Clamp(currentIndex, 0, weapons.Length - 1), true);
+    }
+
+    /// <summary>Исходные (нетронутые тирами) определения оружия — основа для копий других игроков.</summary>
+    public WeaponDefinition[] GetPristineWeapons()
+    {
+        if (!baseDefRuntimeCached) CacheBaseDefinitions();
+        return originalWeapons ?? new WeaponDefinition[0];
+    }
+
+    /// <summary>
+    /// Копирует настройки оружия с другого игрока (наборы, префабы, анимации).
+    /// Вызывать до активации объекта, чтобы Awake и Start увидели уже заполненные данные.
+    /// </summary>
+    public void ConfigureFrom(WeaponSystem source)
+    {
+        if (source == null) return;
+
+        WeaponDefinition[] pristine = source.GetPristineWeapons();
+        weapons = new WeaponDefinition[pristine.Length];
+        for (int i = 0; i < pristine.Length; i++)
+        {
+            weapons[i] = pristine[i] != null ? pristine[i].Clone() : null;
+        }
+
+        startingIndex = source.startingIndex;
+        ppTorch = source.ppTorch;
+        ppFist = source.ppFist;
+        ppHammer = source.ppHammer;
+        ppBattleAxe = source.ppBattleAxe;
+        ppGreatAxe = source.ppGreatAxe;
+        ppThrowingKnife = source.ppThrowingKnife;
+        ppDagger = source.ppDagger;
+        ppSpearShort = source.ppSpearShort;
+        ppSpearLong = source.ppSpearLong;
+        ppSword = source.ppSword;
+        ppLongSword = source.ppLongSword;
+        ppScythe = source.ppScythe;
+        ppBow = source.ppBow;
+        ppQuiver = source.ppQuiver;
+        ppArrow = source.ppArrow;
+        dualWieldAnimatorOverride = source.dualWieldAnimatorOverride;
+        oldSwordName = source.oldSwordName;
+
+        originalWeapons = null;
+        baseDefRuntimeCached = false;
+    }
+
+    /// <summary>Применяет ветку и тир, присланные хостом LAN. Ничего не делает, если состояние не изменилось.</summary>
+    public void ApplyRemoteState(int branch, int tier, bool chosen)
+    {
+        if (weapons == null || weapons.Length == 0) return;
+
+        WeaponBranch targetBranch = (WeaponBranch)Mathf.Clamp(branch, 0, WeaponProgression.BranchCount - 1);
+        int targetTier = Mathf.Clamp(tier, 1, WeaponProgression.MaxTier);
+        if (branchChosen == chosen && currentBranch == targetBranch && currentTier == targetTier && currentModel != null) return;
+
+        currentBranch = targetBranch;
+        currentTier = targetTier;
+        branchChosen = chosen;
+        ApplyCurrentBranchTier(true);
     }
 
     /// <summary>Возвращает true, если оружие действительно сменилось.</summary>
@@ -520,7 +586,7 @@ public class WeaponSystem : MonoBehaviour
     {
         if (animator == null) return;
 
-        bool dedicatedDual = definition != null && !definition.ranged &&
+        bool dedicatedDual = !IsRemote && definition != null && !definition.ranged &&
                              PlayerBuffs.Instance != null &&
                              PlayerBuffs.Instance.DualWieldActive;
 
@@ -1243,6 +1309,8 @@ public class WeaponSystem : MonoBehaviour
     /// </summary>
     public void RefreshBuffEffects()
     {
+        if (IsRemote) return;
+
         WeaponDefinition definition = CurrentWeapon;
         if (definition == null) return;
 

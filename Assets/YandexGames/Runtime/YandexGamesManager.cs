@@ -35,6 +35,7 @@ namespace YandexGames
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
         {
+            if (LanMode.Client) return;
             if (FindFirstObjectByType<YandexGamesManager>() != null) return;
 
             GameObject holder = new GameObject("YandexGamesManager");

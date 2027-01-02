@@ -24,6 +24,7 @@ public class ZombieSpitter : MonoBehaviour
 
     private BuildingHealth currentBuildingTarget;
     private Transform currentRangedTarget;
+    private Transform currentPlayerTarget;
     private bool targetVisible;
 
     public Transform CurrentRangedTarget => currentRangedTarget;
@@ -110,22 +111,45 @@ public class ZombieSpitter : MonoBehaviour
         bool bestVisible = false;
         float bestDistance = float.MaxValue;
 
-        // Игрок как цель.
+        // Игроки (хост и LAN-клиенты): ближайший живой.
+        Transform nearestPlayer = null;
+        float nearestPlayerDistance = float.MaxValue;
         if (player != null)
         {
             PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
             if (playerHealth == null || !playerHealth.IsDead)
             {
-                Vector3 playerPoint = player.position + Vector3.up * 1.0f;
-                float distance = Vector3.Distance(origin, playerPoint);
-                if (distance <= range && distance >= minRange &&
-                    HasLineOfSight(origin, playerPoint, null))
-                {
-                    bestDistance = distance;
-                    bestTarget = player;
-                    bestBuilding = null;
-                    bestVisible = true;
-                }
+                nearestPlayer = player;
+                nearestPlayerDistance = Vector3.Distance(origin, player.position + Vector3.up);
+            }
+        }
+
+        System.Collections.Generic.IReadOnlyList<LanRemotePlayer> remotes = LanRemotePlayer.All;
+        for (int i = 0; i < remotes.Count; i++)
+        {
+            LanRemotePlayer remote = remotes[i];
+            if (remote == null || remote.IsDead) continue;
+
+            float d = Vector3.Distance(origin, remote.transform.position + Vector3.up);
+            if (d < nearestPlayerDistance)
+            {
+                nearestPlayerDistance = d;
+                nearestPlayer = remote.transform;
+            }
+        }
+
+        currentPlayerTarget = nearestPlayer;
+        if (nearestPlayer != null)
+        {
+            Vector3 playerPoint = nearestPlayer.position + Vector3.up * 1.0f;
+            float distance = Vector3.Distance(origin, playerPoint);
+            if (distance <= range && distance >= minRange &&
+                HasLineOfSight(origin, playerPoint, null))
+            {
+                bestDistance = distance;
+                bestTarget = nearestPlayer;
+                bestBuilding = null;
+                bestVisible = true;
             }
         }
 
@@ -180,7 +204,7 @@ public class ZombieSpitter : MonoBehaviour
     private Vector3 GetTargetPoint()
     {
         if (currentBuildingTarget != null) return GetAimPoint(currentBuildingTarget);
-        if (player != null) return player.position + Vector3.up * 1.0f;
+        if (currentPlayerTarget != null) return currentPlayerTarget.position + Vector3.up * 1.0f;
         return transform.position + transform.forward;
     }
 
@@ -213,6 +237,7 @@ public class ZombieSpitter : MonoBehaviour
         // Свои, игрок и сама цель-постройка не считаются преградой.
         if (hit.collider.GetComponentInParent<EnemyHealth>() != null) return true;
         if (hit.collider.GetComponentInParent<PlayerHealth>() != null) return true;
+        if (hit.collider.GetComponentInParent<LanRemotePlayer>() != null) return true;
 
         if (allowedBuilding != null)
         {
@@ -237,6 +262,7 @@ public class ZombieSpitter : MonoBehaviour
     private void Spit(Vector3 origin, Vector3 target)
     {
         Vector3 direction = (target - origin).normalized;
+        if (ai != null) ai.RegisterRangedAttack();
         AcidProjectile.Spawn(origin, direction, projectileSpeed, Mathf.Max(4f, damage), acidColor);
         GameAudio.PlayZombieGrowl();
     }
